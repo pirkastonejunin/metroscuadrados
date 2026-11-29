@@ -164,6 +164,27 @@ async function rubrosConfigurados(db, req) {
   return (doc && Array.isArray(doc.rubros)) ? doc.rubros : [];
 }
 
+// Rubro/subrubro de cada ítem vendido (27/11/2026, pedido de Mato: "pisos me figura en cero y se vendieron bastantes"). Antes solo se
+// miraba el producto vinculado por productoId y se comparaba el texto exacto del rubro: los ítems sin vínculo (cargados a mano, de Tiendanube
+// o migrados) y los rubros escritos distinto ("Pisos" / "PISOS " / "Pisos vinílicos") quedaban en 0. Ahora: 1) producto por productoId,
+// 2) si no hay, producto de la misma sucursal con el mismo SKU, 3) se compara sin mayúsculas, tildes ni espacios de más, y un producto
+// cuenta para el rubro elegido si coincide su rubro O su subrubro.
+function etapasRubroItem() {
+  return [
+    { $lookup: { from: 'productos_catalogo', localField: 'items.productoId', foreignField: '_id', as: 'prod' } },
+    { $lookup: { from: 'productos_catalogo', let: { s: { $ifNull: ['$items.sku', ''] }, o: '$orgId' },
+      pipeline: [{ $match: { $expr: { $and: [{ $gt: [{ $strLenCP: '$$s' }, 0] }, { $eq: ['$sku', '$$s'] }, { $eq: ['$orgId', '$$o'] }] } } }, { $project: { rubro: 1, subrubro: 1 } }, { $limit: 1 }], as: 'prodSku' } },
+    { $addFields: { pr: { $ifNull: [{ $arrayElemAt: ['$prod', 0] }, { $arrayElemAt: ['$prodSku', 0] }] } } },
+    { $addFields: { rubro: { $ifNull: ['$pr.rubro', ''] }, subrubro: { $ifNull: ['$pr.subrubro', ''] } } }
+  ];
+}
+function claveRubro(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+
+// Todas las formas en que está escrito un rubro/subrubro en el catálogo que equivalen a la clave dada (para filtrar en el detalle).
+async function variantesRubro(db, clave, campo) {
+  const usados = await db.collection('productos_catalogo').distinct(campo, { [campo]: { $nin: [null, ''] } });
+  return usados.filter(x => claveRubro(x) === clave);
+}
 router.get('/rubros', authTablero, async (req, res) => {
   try {
     const { desdeS, hastaS, rango } = rangoDe(req);
@@ -175,13 +196,15 @@ router.get('/rubros', authTablero, async (req, res) => {
       const filas = await db.collection('ventas').aggregate([
         { $match: Object.assign({}, filtroOrg(req), filtroUsr, { estado: { $ne: 'anulada' }, createdAt: rango }) },
         { $unwind: '$items' },
-        { $lookup: { from: 'productos_catalogo', localField: 'items.productoId', foreignField: '_id', as: 'prod' } },
-        { $addFields: { rubro: { $ifNull: [{ $arrayElemAt: ['$prod.rubro', 0] }, ''] } } },
-        { $match: { rubro: { $in: elegidos } } },
-        { $group: { _id: '$rubro', unidades: { $sum: { $multiply: ['$items.cantidad', SIGNO_NC] } } } }
+        ...etapasRubroItem(),
+        { $group: { _id: { rubro: '$rubro', subrubro: '$subrubro' }, unidades: { $sum: { $multiply: ['$items.cantidad', SIGNO_NC] } } } }
       ]).toArray();
-      const mapa = {}; filas.forEach(f => { mapa[f._id] = Math.round(f.unidades * 100) / 100; });
-      return elegidos.map(r => ({ rubro: r, unidades: mapa[r] || 0 }));
+      const mapa = {};
+      for (const f of filas) {
+        const kr = claveRubro(f._id.rubro), ks = claveRubro(f._id.subrubro);
+        for (const e of elegidos) { const ke = claveRubro(e); if (ke && (ke === kr || ke === ks)) mapa[e] = (mapa[e] || 0) + f.unidades; }
+      }
+      return elegidos.map(r => ({ rubro: r, unidades: Math.round((mapa[r] || 0) * 100) / 100 }));
     });
     res.json({ desde: desdeS, hasta: hastaS, rubros: out });
   } catch (e) { responder(res, e); }
@@ -417,11 +440,11 @@ router.get('/detalle', authTablero, async (req, res) => {
         const match = Object.assign({}, org, filtroUsr, { estado: { $ne: 'anulada' }, createdAt: rango });
         if (tipo === 'rubro') {
           const rubro = String(req.query.rubro || ''); if (!rubro) throw err(400, 'Falta el rubro.');
+          const kBuscado = claveRubro(rubro);
           const filas = await db.collection('ventas').aggregate([
             { $match: match }, { $unwind: '$items' },
-            { $lookup: { from: 'productos_catalogo', localField: 'items.productoId', foreignField: '_id', as: 'prod' } },
-            { $addFields: { rubro: { $ifNull: [{ $arrayElemAt: ['$prod.rubro', 0] }, ''] } } },
-            { $match: { rubro } }, { $sort: { createdAt: -1 } }, { $limit: LIMITE_DETALLE + 1 },
+            ...etapasRubroItem(),
+            { $match: { $or: [{ rubro: { $in: await variantesRubro(db, kBuscado, 'rubro') } }, { subrubro: { $in: await variantesRubro(db, kBuscado, 'subrubro') } }] } }, { $sort: { createdAt: -1 } }, { $limit: LIMITE_DETALLE + 1 },
             { $addFields: { signo: SIGNO_NC } }, { $project: { signo: 1, createdAt: 1, numero: 1, tipoComprobante: 1, clienteNombre: 1, 'items.nombre': 1, 'items.sku': 1, 'items.cantidad': 1, 'items.subtotal': 1 } }
           ]).toArray();
           return { titulo: 'Unidades vendidas: ' + rubro, columnas: ['Fecha', 'Venta', 'Cliente', 'Producto', 'Cantidad', 'Subtotal'], numericas: [4, 5],
