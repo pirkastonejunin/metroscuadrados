@@ -353,7 +353,7 @@ router.get('/produccion', authTablero, async (req, res) => {
       const match = Object.assign({}, filtroOrg(req), { fecha: { $gte: desdeS, $lte: hastaS } });
       const docs = await db.collection('costos_produccion_diaria').find(match).project({ fecha: 1, items: 1 }).toArray();
       const porDia = {}, porProd = {};
-      let m2Total = 0, paquetes = 0, unidadesTotal = 0;
+      let m2Total = 0, paquetes = 0, unidadesTotal = 0, paquetesSueltos = 0;
       for (const d of docs) {
         for (const it of (d.items || [])) {
           const paq = Number(it.paquetes) || 0, cant = Number(it.cantidadConvertida) || 0, u = it.unidadConvertida || 'paquete';
@@ -361,6 +361,7 @@ router.get('/produccion', authTablero, async (req, res) => {
           paquetes += paq;
           if (u === 'm2') { m2Total += cant; porDia[d.fecha] = (porDia[d.fecha] || 0) + cant; }
           else if (u === 'unidad') unidadesTotal += cant;
+          else paquetesSueltos += paq; // sin rendimiento configurado: queda en paquetes (antes no figuraba en la tarjeta)
           const k = String(it.productoId || it.sku || it.nombre);
           const p = porProd[k] || (porProd[k] = { nombre: it.nombre || it.sku || 'Sin nombre', sku: it.sku || null, unidad: u, paquetes: 0, cantidad: 0 });
           p.paquetes += paq; p.cantidad += cant;
@@ -372,7 +373,10 @@ router.get('/produccion', authTablero, async (req, res) => {
       }
       const top = Object.values(porProd).filter(p => p.unidad === 'm2').sort((a, b) => b.cantidad - a.cantidad).slice(0, 6)
         .map(p => ({ nombre: p.nombre, sku: p.sku, unidad: p.unidad, paquetes: Math.round(p.paquetes * 100) / 100, cantidad: Math.round(p.cantidad * 100) / 100 }));
-      return { m2Total: Math.round(m2Total * 100) / 100, unidadesTotal: Math.round(unidadesTotal * 100) / 100, paquetes: Math.round(paquetes * 100) / 100, diasConProduccion: docs.length, dias, top };
+      // Lo que no se mide en m² (por unidad o en paquetes) también es producción real: se muestra aparte, no entra en m² ni en el gráfico diario.
+      const otros = Object.values(porProd).filter(p => p.unidad !== 'm2').sort((a, b) => b.cantidad - a.cantidad).slice(0, 6)
+        .map(p => ({ nombre: p.nombre, sku: p.sku, unidad: p.unidad, paquetes: Math.round(p.paquetes * 100) / 100, cantidad: Math.round(p.cantidad * 100) / 100 }));
+      return { m2Total: Math.round(m2Total * 100) / 100, unidadesTotal: Math.round(unidadesTotal * 100) / 100, paquetesSueltos: Math.round(paquetesSueltos * 100) / 100, paquetes: Math.round(paquetes * 100) / 100, diasConProduccion: docs.length, dias, top, otros };
     });
     res.json(Object.assign({ desde: desdeS, hasta: hastaS }, out));
   } catch (e) { responder(res, e); }
