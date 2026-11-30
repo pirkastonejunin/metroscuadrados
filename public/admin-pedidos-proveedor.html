@@ -232,6 +232,7 @@ function pintar(){
     <div class="card grupo">
       <h3><span>${escapeHtml(g.nombre)} <span class="muted">(${g.items.length} ${g.items.length===1?'producto':'productos'})</span></span>
         <span class="row" style="gap:6px">
+          ${porCliente ? '' : `<button data-iconizado="1" class="btn small" onclick="armarListado('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Armar listado</button>`}
           <button data-iconizado="1" class="btn secondary small" onclick="copiarPedido('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Copiar pedido</button>
           <button class="btn secondary small" onclick="marcarGrupo('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Marcar todo como pedido</button>
         </span></h3>
@@ -274,6 +275,74 @@ async function copiarPedido(k){
   const linea = p => `- ${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'} ${p.sku?p.sku+' ':''}${p.productoNombre}${porCliente ? ' (' + p.proveedorNombre + ')' : (p.clienteNombre ? ' (' + p.clienteNombre + ')' : '')}`;
   const texto = (porCliente ? 'Pedidos de ' : 'Pedido para ') + g.nombre + ':\n' + g.items.map(linea).join('\n');
   try { await navigator.clipboard.writeText(texto); alert('Pedido copiado: pegalo en WhatsApp o en un mail.'); } catch(e){ prompt('Copiá el pedido:', texto); }
+}
+
+// ---------------- Listado para enviar al proveedor ----------------
+let listado = null;
+async function armarListado(k){
+  const g = gruposAct.get(k); if (!g) return;
+  const items = g.items.filter(p => p.estado !== 'cancelado');
+  let prov = {nombre: g.nombre, email: '', celular: '', telefono: '', personaContacto: ''};
+  try { const r = await fetch(`${BASE}/proveedor/${items[0].proveedorId}`, {headers: headersAuth()}); if (r.ok) prov = await r.json(); } catch(e){}
+  listado = {prov, items, incluir: new Set(items.map(p => String(p._id))), conCliente: false, mensaje: ''};
+  document.getElementById('modalRoot').innerHTML = `<div class="modal-bg"><div class="modal wide">
+    <span class="close-x" onclick="cerrarModal()">✕</span><h2>Listado para ${escapeHtml(prov.nombre)}</h2>
+    <div class="muted" style="margin-bottom:8px">Destildá lo que no quieras incluir. Por defecto no se muestra el nombre de los clientes.</div>
+    <div id="lsTabla"></div>
+    <div class="row" style="margin:10px 0"><label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" style="width:auto" onchange="listado.conCliente=this.checked;pintarListado()"> Incluir el nombre del cliente en cada línea</label></div>
+    <div><label>Mensaje (opcional)</label><textarea id="lsMensaje" placeholder="Ej: Hola, necesitamos para esta semana. Gracias!" oninput="listado.mensaje=this.value"></textarea></div>
+    <div class="row" style="margin-top:12px;gap:8px">
+      <button data-iconizado="1" class="btn" onclick="listadoImprimir()">Imprimir / guardar PDF</button>
+      <button data-iconizado="1" class="btn secondary" onclick="listadoCopiar()">Copiar texto</button>
+      <button data-iconizado="1" class="btn secondary" onclick="listadoWhatsApp()">WhatsApp</button>
+      <button data-iconizado="1" class="btn secondary" onclick="listadoMail()">Mail${prov.email?'':' (sin mail cargado)'}</button>
+    </div>
+    <div class="row" style="margin-top:12px;justify-content:space-between;align-items:center">
+      <span class="muted">Cuando se lo envíes, marcalo como pedido para que salga de "Por pedir".</span>
+      <button data-iconizado="1" class="btn secondary" onclick="listadoMarcarPedido()">Marcar estos como pedido</button>
+    </div></div></div>`;
+  pintarListado();
+}
+function lsItems(){ return listado.items.filter(p => listado.incluir.has(String(p._id))); }
+function lsLinea(p){ return `${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'} — ${p.sku?p.sku+' ':''}${p.productoNombre}${p.nota?' ('+p.nota+')':''}${listado.conCliente&&p.clienteNombre?' — '+p.clienteNombre:''}`; }
+function pintarListado(){
+  document.getElementById('lsTabla').innerHTML = `<table><thead><tr><th style="width:28px"></th><th>Producto</th><th>Cantidad</th>${listado.conCliente?'<th>Cliente</th>':''}</tr></thead><tbody>` +
+    listado.items.map(p => `<tr><td><input type="checkbox" style="width:auto" ${listado.incluir.has(String(p._id))?'checked':''} onchange="this.checked?listado.incluir.add('${p._id}'):listado.incluir.delete('${p._id}')"></td><td><b>${escapeHtml(p.productoNombre)}</b>${p.sku?` <span class="muted">${escapeHtml(p.sku)}</span>`:''}${p.nota?`<div class="muted">${escapeHtml(p.nota)}</div>`:''}</td><td>${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'}</td>${listado.conCliente?`<td>${escapeHtml(p.clienteNombre||'—')}</td>`:''}</tr>`).join('') + '</tbody></table>';
+}
+function lsTexto(){
+  const hoy = new Date().toLocaleDateString('es-AR');
+  return `Pedido para ${listado.prov.nombre} — Piedra Negra (${hoy})\n` + (listado.mensaje ? listado.mensaje + '\n' : '') + '\n' + lsItems().map(p => '• ' + lsLinea(p)).join('\n');
+}
+function lsValido(){ if (!lsItems().length) { alert('Elegí al menos un producto.'); return false; } return true; }
+async function listadoCopiar(){ if (!lsValido()) return; try { await navigator.clipboard.writeText(lsTexto()); alert('Copiado: pegalo donde quieras.'); } catch(e){ prompt('Copiá el listado:', lsTexto()); } }
+function listadoWhatsApp(){
+  if (!lsValido()) return;
+  let n = String(listado.prov.celular || listado.prov.telefono || '').replace(/\D/g, '').replace(/^0+/, '');
+  window.open('https://wa.me/' + (n.startsWith('54') ? n : '') + '?text=' + encodeURIComponent(lsTexto()), '_blank');
+}
+function listadoMail(){
+  if (!lsValido()) return;
+  location.href = 'mailto:' + encodeURIComponent(listado.prov.email || '') + '?subject=' + encodeURIComponent('Pedido Piedra Negra — ' + new Date().toLocaleDateString('es-AR')) + '&body=' + encodeURIComponent(lsTexto());
+}
+function listadoImprimir(){
+  if (!lsValido()) return;
+  const hoy = new Date().toLocaleDateString('es-AR');
+  const filas = lsItems().map(p => `<tr><td>${escapeHtml(p.sku||'')}</td><td>${escapeHtml(p.productoNombre)}${p.nota?`<div style="font-size:11px;color:#555">${escapeHtml(p.nota)}</div>`:''}</td><td style="text-align:right;white-space:nowrap">${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'}</td>${listado.conCliente?`<td>${escapeHtml(p.clienteNombre||'')}</td>`:''}</tr>`).join('');
+  const w = window.open('', '_blank');
+  if (!w) { alert('El navegador bloqueó la ventana. Permití ventanas emergentes para imprimir.'); return; }
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pedido ${escapeHtml(listado.prov.nombre)}</title><style>body{font-family:Arial,sans-serif;margin:32px;color:#111}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border-bottom:1px solid #ccc;padding:8px;text-align:left;font-size:14px}th{background:#f3f4f6;font-size:12px;text-transform:uppercase}.top{display:flex;justify-content:space-between;align-items:center}</style></head><body>
+    <div class="top"><img src="${location.origin}/assets/logo-piedra-negra.png" style="height:36px" onerror="this.style.display='none'"><div style="text-align:right"><b>PEDIDO A PROVEEDOR</b><br>${hoy}</div></div>
+    <h2 style="margin:20px 0 4px">${escapeHtml(listado.prov.nombre)}</h2>${listado.prov.personaContacto?`<div>Atención: ${escapeHtml(listado.prov.personaContacto)}</div>`:''}
+    ${listado.mensaje?`<p>${escapeHtml(listado.mensaje).replace(/\n/g,'<br>')}</p>`:''}
+    <table><thead><tr><th>Código</th><th>Producto</th><th style="text-align:right">Cantidad</th>${listado.conCliente?'<th>Cliente</th>':''}</tr></thead><tbody>${filas}</tbody></table>
+    <script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`);
+  w.document.close();
+}
+async function listadoMarcarPedido(){
+  if (!lsValido()) return;
+  const ids = lsItems().filter(p => p.estado === 'pendiente').map(p => String(p._id));
+  if (!ids.length) { alert('Los productos elegidos ya figuran como pedidos.'); return; }
+  await cambiar(ids, 'pedido'); cerrarModal();
 }
 
 // ---------------- Formulario ----------------

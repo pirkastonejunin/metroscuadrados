@@ -44,4 +44,7 @@ assert.equal(await db.collection('pedidos_proveedor').countDocuments({clienteNom
 const antes=await db.collection('pedidos_proveedor').countDocuments();
 r=await api('POST','/api/pedidos-proveedor/lote',{items:[{proveedorId:String(ids.provAcme),productoNombre:'A',cantidad:1},{proveedorId:String(ids.provAcme),productoNombre:'B',cantidad:0}]}); assert.equal(r.status,400); assert(/Producto 2/.test(r.data.error));
 assert.equal(await db.collection('pedidos_proveedor').countDocuments(),antes,'todo o nada');
+await db.collection('proveedores').updateOne({_id:ids.provAcme},{$set:{email:'ventas@acme.com',celular:'+54 9 236 4123456',personaContacto:'Laura'}});
+r=await api('GET',`/api/pedidos-proveedor/proveedor/${ids.provAcme}`); assert.equal(r.status,200); assert.equal(r.data.email,'ventas@acme.com'); assert.equal(r.data.nombre,'Acme SA');
+r=await api('GET','/api/pedidos-proveedor/proveedor/zz'); assert.equal(r.status,400);
 console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});

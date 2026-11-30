@@ -58,6 +58,16 @@ router.get('/proveedores', auth, async (req, res) => {
     res.json(lista.map(p => ({ _id: p._id, nombre: nombreProveedor(p) })));
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
+// Datos de contacto del proveedor para enviarle el listado (mail / WhatsApp).
+router.get('/proveedor/:id', auth, async (req, res) => {
+  try {
+    const id = toObjectId(req.params.id); if (!id) throw err(400, 'Proveedor inválido');
+    const p = await conReintento(async () => (await getDb()).collection('proveedores').findOne({ _id: id }, { projection: { razonSocial: 1, nombreFantasia: 1, email: 1, celular: 1, telefono: 1, personaContacto: 1 } }));
+    if (!p) throw err(404, 'Proveedor no encontrado');
+    res.json({ _id: p._id, nombre: nombreProveedor(p), email: p.email || '', celular: p.celular || '', telefono: p.telefono || '', personaContacto: p.personaContacto || '' });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
 router.get('/productos', auth, async (req, res) => {
   try {
     const match = Object.assign({ activo: { $ne: false } }, filtroOrg(req), filtroBusqueda(req.query.q, ['sku', 'nombre']));
