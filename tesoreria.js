@@ -1277,7 +1277,7 @@ async function cobroCuentaVariosMedios(req, res) {
     await db.collection('cuenta_corriente_movimientos').updateOne({ _id: mov._id }, { $set: { reciboId: mov._id } });
     await registrarRetencionesSufridas(db, req, { origen: 'cobro_cuenta', retenciones, fecha, moneda,
       referencia: { clienteId, clienteNombre, reciboTipo: 'multi', reciboId: mov._id } });
-    return { ok: true, reciboTipo: 'multi', reciboId: mov._id };
+    return { ok: true, reciboTipo: 'multi', reciboId: mov._id, movimientoCCId: mov._id };
   });
 }
 
@@ -1373,7 +1373,7 @@ router.post('/cobros-cuenta-cliente', authOperar, async (req, res) => {
         movimientoId = movimiento._id;
       }
 
-      await registrarMovimientoCuentaCorriente(db, req, {
+      const movCC = await registrarMovimientoCuentaCorriente(db, req, {
         clienteId, clienteNombre, tipo: 'credito', monto: monto + totalRetenciones, moneda,
         concepto: 'Cobro a cuenta', origen: 'cobro_cuenta', chequeId,
         observaciones: [nota, retenciones.length ? 'Incluye retenciones: ' + retenciones.map(r => `${r.tipoNombre} $${r.monto}`).join(', ') : ''].filter(Boolean).join(' — '),
@@ -1387,7 +1387,7 @@ router.post('/cobros-cuenta-cliente', authOperar, async (req, res) => {
       // Para el botón "Imprimir recibo" (ver imprimibles.js y
       // GET /recibo-cuenta/:tipo/:id más abajo) — el tipo le dice al
       // frontend cuál de las dos rutas de recibo usar.
-      return { ok: true, reciboTipo: chequeId ? 'cheque' : 'movimiento', reciboId: chequeId || movimientoId };
+      return { ok: true, reciboTipo: chequeId ? 'cheque' : 'movimiento', reciboId: chequeId || movimientoId, movimientoCCId: movCC._id };
     }));
     res.json(resultado);
     try { require('./correo').enviarCobroCuenta({ orgId: req.orgId, clienteId, monto: monto + totalRetenciones, moneda, fecha }); } catch (e) { /* el mail nunca frena el cobro */ }

@@ -198,6 +198,7 @@
         <div id="cbValoresLista"></div>
         <div id="cbRetBloque"></div>
         <div class="muted" id="cbResumenCobro" style="margin-top:6px"></div>
+        <div id="cbImputar"></div>
         <div style="margin-top:10px"><label>Nota</label><input id="cbNota" placeholder="Opcional"></div>
         <div class="err" id="cbErr"></div>
         <div class="ok-msg" id="cbOk"></div>
@@ -391,6 +392,7 @@ async function mostrarClienteSeleccionadoCB(clienteId){
   document.getElementById('cbSaldoTexto').textContent = '—';
   document.getElementById('cbHistorialBody').innerHTML = '<tr><td colspan="4" class="muted">Cargando...</td></tr>';
   actualizarTipoValorCB();
+  cargarImputarCB(clienteId);
   try{
     const r = await fetch('/api/clientes/' + clienteId + '/cuenta-corriente', {headers: headersAuth()});
     if (!r.ok) throw new Error();
@@ -488,6 +490,7 @@ function actualizarResumenCB(){
   const ret = ImpuestosUI.totales('impCB').retenciones;
   const monto = Number(document.getElementById('cbMonto').value) || 0;
   el.innerHTML = ret > 0 ? `Cobrado ${money(monto)} + retenciones ${money(ret)} = <strong>aplicado a la cuenta ${money(monto + ret)}</strong>` : '';
+  actualizarTotalImputarCB();
 }
 
 // Varios medios en un mismo recibo: cbValores guarda los medios ya cargados;
@@ -534,6 +537,7 @@ function limpiarFormValorCB(){
 }
 const TIPO_LABEL_CB = { efectivo: 'Efectivo', cheque: 'Cheque', cuenta: 'Transferencia', tarjeta: 'Tarjeta' };
 function renderValoresCB(){
+  actualizarTotalImputarCB();
   const el = document.getElementById('cbValoresLista');
   if (!el) return;
   if (!cbValores.length) { el.innerHTML = ''; return; }
@@ -558,6 +562,47 @@ function mpDesdeCB(tipo){
   MPCobro.abrir({ tipo, clienteId, titulo: 'Cobro a cuenta', montoFn: () => document.getElementById('cbMonto').value,
     onAcreditado: async () => { await Promise.all([cargarCajasYBancosCB(), mostrarClienteSeleccionadoCB(clienteId)]); cargarListaCobranzas(); } });
 }
+// Imputar el recibo a facturas (30/11/2026, pedido de Mato: "cuando registro un cobro desde la cuenta corriente me aparezcan las facturas para imputar").
+// Se eligen al cargar el recibo; el sistema lo registra y enseguida imputa (mismo mecanismo que "Imputar" en la cuenta corriente: no cambia el saldo del cliente).
+let cbFacturas = [];
+async function cargarImputarCB(clienteId){
+  const el = document.getElementById('cbImputar'); if (!el) return;
+  cbFacturas = [];
+  el.innerHTML = '<div class="muted" style="margin-top:10px">Buscando facturas pendientes…</div>';
+  try{
+    const r = await fetch('/api/clientes/' + encodeURIComponent(clienteId) + '/ventas-pendientes?moneda=ARS', {headers: headersAuth()});
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    cbFacturas = d;
+  }catch(e){ el.innerHTML = ''; return; } // sin acceso al módulo Clientes: el recibo se registra igual, sin imputar
+  if (!cbFacturas.length) { el.innerHTML = '<div class="muted" style="margin-top:10px">Este cliente no tiene facturas con saldo pendiente para imputar.</div>'; return; }
+  el.innerHTML = `<div style="margin-top:12px;padding:12px;border:1px solid var(--border);border-radius:10px">
+    <div style="font-weight:700">Imputar a facturas <span class="muted" style="font-weight:400">(opcional)</span></div>
+    <div class="muted" style="font-size:12px;margin:2px 0 8px">Elegí qué facturas cancela este cobro. No cambia el saldo del cliente: solo marca cuánto de cada factura quedó pagado. Podés dejarlo en blanco e imputar después desde la cuenta corriente.</div>
+    <table><thead><tr><th>Comprobante</th><th>Fecha</th><th>Total</th><th>Debe</th><th>Imputar</th></tr></thead><tbody>${cbFacturas.map((v, i) => `<tr><td><b>${escapeHtml(v.comprobante)}</b> <span class="muted" style="font-size:11px">${v.fiscal ? 'Fiscal' : 'No fiscal'}</span></td><td>${fechaCorta(v.fecha)}</td><td>${money(v.total)}</td><td>${money(v.saldoPendiente)}</td><td><input type="number" class="cbImpMonto" data-i="${i}" min="0" step="0.01" max="${v.saldoPendiente}" style="width:120px" oninput="actualizarTotalImputarCB()"></td></tr>`).join('')}</tbody></table>
+    <div class="row" style="margin-top:8px;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" data-iconizado="1" class="btn secondary small" onclick="autoImputarCB()">Aplicar a las más viejas primero</button><button type="button" data-iconizado="1" class="btn secondary small" onclick="limpiarImputarCB()">Limpiar</button><span id="cbImpTotal" class="muted"></span></div>
+  </div>`;
+  actualizarTotalImputarCB();
+}
+// Lo que tiene este recibo para imputar: medios ya cargados + el medio actual + retenciones.
+function disponibleImputarCB(){
+  const cargados = cbValores.reduce((a, v) => a + (Number(v.monto) || 0), 0);
+  const actual = Number(document.getElementById('cbMonto').value) || 0;
+  return Math.round((cargados + actual + (ImpuestosUI.totales('impCB').retenciones || 0)) * 100) / 100;
+}
+function actualizarTotalImputarCB(){
+  const el = document.getElementById('cbImpTotal'); if (!el) return;
+  const t = [...document.querySelectorAll('.cbImpMonto')].reduce((a, i) => a + (Number(i.value) || 0), 0);
+  const disp = disponibleImputarCB(), rest = Math.round((disp - t) * 100) / 100;
+  el.innerHTML = `Recibo: <b>${money(disp)}</b> · imputado: <b>${money(t)}</b> · sin imputar: <b style="color:${rest < -0.005 ? 'var(--danger)' : 'inherit'}">${money(rest)}</b>`;
+}
+function autoImputarCB(){
+  let resto = disponibleImputarCB();
+  document.querySelectorAll('.cbImpMonto').forEach(inp => { const v = cbFacturas[Number(inp.dataset.i)]; const m = Math.max(0, Math.min(resto, v.saldoPendiente)); inp.value = m > 0 ? Math.round(m * 100) / 100 : ''; resto = Math.round((resto - m) * 100) / 100; });
+  actualizarTotalImputarCB();
+}
+function limpiarImputarCB(){ document.querySelectorAll('.cbImpMonto').forEach(i => { i.value = ''; }); actualizarTotalImputarCB(); }
+function leerImputacionesCB(){ return [...document.querySelectorAll('.cbImpMonto')].map(i => ({ ventaId: cbFacturas[Number(i.dataset.i)]._id, monto: Number(i.value) || 0 })).filter(x => x.monto > 0); }
+
 async function confirmarReciboCB(){
   const errEl = document.getElementById('cbErr');
   const okEl = document.getElementById('cbOk');
@@ -577,6 +622,12 @@ async function confirmarReciboCB(){
     nota: document.getElementById('cbNota').value.trim(),
     retenciones: ImpuestosUI.leer('impCB').retenciones
   };
+  const imputaciones = leerImputacionesCB();
+  if (imputaciones.length) {
+    const totalRecibo = Math.round((valores.reduce((a, v) => a + (Number(v.monto) || 0), 0) + (comun.retenciones || []).reduce((a, r) => a + (Number(r.monto) || 0), 0)) * 100) / 100;
+    const totalImp = Math.round(imputaciones.reduce((a, x) => a + x.monto, 0) * 100) / 100;
+    if (totalImp > totalRecibo + 0.005) { errEl.textContent = 'Estás imputando ' + money(totalImp) + ' y el recibo es de ' + money(totalRecibo) + '.'; return; }
+  }
   const body = valores.length > 1 ? Object.assign({}, comun, { valores }) : Object.assign({}, comun, valores[0]);
   try{
     const r = await fetch(BASE + '/cobros-cuenta-cliente', {method:'POST', headers: headersAuthJson(), body: JSON.stringify(body)});
@@ -586,6 +637,14 @@ async function confirmarReciboCB(){
     // cobro recién hecho, junto al mensaje de éxito (reciboTipo/reciboId
     // vienen del POST). No se abre solo porque el navegador puede
     // bloquear el popup si no viene directo de un click del usuario.
+    let avisoImp = '';
+    if (imputaciones.length) {
+      try{
+        const ri = await fetch('/api/clientes/' + encodeURIComponent(clienteId) + '/imputar', {method:'POST', headers: headersAuthJson(), body: JSON.stringify({ movimientoId: data.movimientoCCId, imputaciones })});
+        const di = await ri.json(); if (!ri.ok) throw new Error(di.error || 'Error al imputar');
+        avisoImp = ' Imputado a ' + imputaciones.length + ' factura' + (imputaciones.length === 1 ? '' : 's') + ' por ' + money(di.imputado) + '.';
+      }catch(e){ avisoImp = ' <span style="color:var(--danger)">El cobro quedó registrado pero no se pudo imputar (' + escapeHtml(e.message) + '): imputalo desde la cuenta corriente del cliente.</span>'; }
+    }
     const reciboUrl = (data.reciboTipo && data.reciboId) ? (BASE + '/recibo-cuenta/' + data.reciboTipo + '/' + data.reciboId) : null;
     cbValores = []; renderValoresCB(); limpiarFormValorCB();
     document.getElementById('cbNota').value = '';
@@ -598,7 +657,7 @@ async function confirmarReciboCB(){
       const rs = await fetch('/api/clientes/' + encodeURIComponent(clienteId) + '/cuenta-corriente?limite=1', {headers: headersAuth()});
       if (rs.ok) { const ds = await rs.json(); saldoTxt = ` Saldo actual de ${escapeHtml((ds.cliente && (ds.cliente.apellidoRazonSocial || ds.cliente.nombre)) || 'el cliente')}: <strong>${money(ds.saldo)}</strong>.`; }
     }catch(e){}
-    okEl.innerHTML = 'Recibo registrado.' + saldoTxt + (reciboUrl ? ` <button class="btn small secondary" onclick="imprimirDocumento('${reciboUrl}')">Imprimir recibo</button>` : '');
+    okEl.innerHTML = 'Recibo registrado.' + avisoImp + saldoTxt + (reciboUrl ? ` <button class="btn small secondary" onclick="imprimirDocumento('${reciboUrl}')">Imprimir recibo</button>` : '');
   }catch(e){ errEl.textContent = e.message; }
 }
 
