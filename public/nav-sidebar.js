@@ -117,7 +117,7 @@
     visitas: ['#7c3aed'], 'mis-visitas': ['#8b5cf6'], calendario: ['#0ea5e9'], obras: ['#b45309'], 'mis-obras': ['#a16207'],
     clientes: ['#2563eb'], ventas: ['#16a34a'], cobranza: ['#0d9488', 'recibo'], cotizador: ['#9333ea'], remitos: ['#0891b2'], presupuestos: ['#c026d3'],
     productos: ['#ea580c'], stock: ['#65a30d'], tiendanube: ['#0284c7', 'etiqueta'],
-    proveedores: ['#4f46e5'], compras: ['#db2777'], gastos: ['#dc2626'],
+    proveedores: ['#4f46e5'], compras: ['#db2777'], 'pedidos-proveedor': ['#f59e0b', 'etiqueta'], gastos: ['#dc2626'],
     sueldos: ['#0f766e'],
     tesoreria: ['#059669', 'banco'], mercadopago: ['#0ea5e9', 'tarjeta'], financiera: ['#7c3aed', 'tendencia'],
     'fiscal-config': ['#475569'], 'fiscal-ventas': ['#16a34a', 'libro'], 'fiscal-compras': ['#db2777', 'libro'], 'fiscal-retenciones': ['#d97706', 'libro'],
@@ -184,6 +184,7 @@
     { nombre: 'Proveedores', items: [
       { key: 'proveedores', href: '/admin-proveedores.html', modulo: 'proveedores', label: 'Proveedores', icon: ICONOS.proveedores },
       { key: 'compras', href: '/admin-compras.html', modulo: 'compras', label: 'Compras', icon: ICONOS.compras },
+      { key: 'pedidos-proveedor', href: '/admin-pedidos-proveedor.html', modulo: 'pedidos_proveedor', label: 'Pedidos a proveedor', icon: ICONOS.compras },
       { key: 'gastos', href: '/admin-gastos.html', modulo: 'gastos', label: 'Gastos', icon: ICONOS.gastos }
     ]},
     // Tesorería (2/10/2026): cajas, bancos y cheques — el día a día. El

@@ -74,6 +74,7 @@ async function start(port = 4010, opciones = {}) {
   app.use(express.json({ limit: '30mb', verify: (req, res, buf) => { if (req.url && req.url.startsWith('/api/leads/azuite/webhook') || req.url.startsWith('/api/bot/webhook')) req.rawBody = buf; } }));
   app.use('/api/compras', require(path.join(REPO, 'compras.js')));
   app.use('/api/gastos', require(path.join(REPO, 'gastos.js')));
+  app.use('/api/pedidos-proveedor', require(path.join(REPO, 'pedidosProveedor.js')));
   try { app.use('/api/espacio-db', require(path.join(REPO, 'espacioDb.js'))); } catch (e) { console.log('espacio no montado', e.message); }
   try { app.use('/api/reinicio-datos', require(path.join(REPO, 'reinicioDatos.js'))); } catch (e) { console.log('reinicio no montado', e.message); }
   try { app.use('/api/ventas-import-dux', require(path.join(REPO, 'ventasImportDux.js'))); } catch (e) { console.log('dux no montado', e.message); }

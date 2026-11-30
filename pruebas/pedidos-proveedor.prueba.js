@@ -1,0 +1,36 @@
+const assert=require('assert');const {start}=require('./harness');
+(async()=>{const h=await start(4140);const {db,ids,api}=h;
+let r=await api('GET','/api/pedidos-proveedor/proveedores?q=acme'); assert.equal(r.status,200); assert.equal(r.data.length,1); assert.equal(r.data[0].nombre,'Acme SA');
+r=await api('GET','/api/pedidos-proveedor/clientes?q=cliente'); assert(r.data.length>=1);
+r=await api('GET','/api/pedidos-proveedor/productos?q=cemento'); assert(r.data.find(p=>p.sku==='CEM50'));
+// alta: sin proveedor / cantidad inválida / sin producto
+r=await api('POST','/api/pedidos-proveedor',{productoNombre:'X',cantidad:1}); assert.equal(r.status,400);
+r=await api('POST','/api/pedidos-proveedor',{proveedorId:String(ids.provAcme),productoNombre:'X',cantidad:0}); assert.equal(r.status,400);
+r=await api('POST','/api/pedidos-proveedor',{proveedorId:String(ids.provAcme),cantidad:2}); assert.equal(r.status,400);
+// alta con catálogo y cliente
+r=await api('POST','/api/pedidos-proveedor',{proveedorId:String(ids.provAcme),clienteId:String(ids.cliente),productoId:String(ids.cem50),cantidad:10,nota:'urgente'}); assert.equal(r.status,200,JSON.stringify(r.data));
+const p1=r.data; assert.equal(p1.estado,'pendiente'); assert.equal(p1.clienteNombre,'Cliente SA'); assert.equal(p1.proveedorNombre,'Acme SA'); assert.equal(p1.sku,'CEM50');
+// alta con producto libre y sin cliente (reposición)
+r=await api('POST','/api/pedidos-proveedor',{proveedorId:String(ids.provSur),productoNombre:'Adhesivo especial',cantidad:3}); assert.equal(r.status,200); const p2=r.data; assert.equal(p2.clienteId,null);
+let l=(await api('GET','/api/pedidos-proveedor')).data; assert.equal(l.length,2);
+// editar
+r=await api('PUT',`/api/pedidos-proveedor/${p2._id}`,{proveedorId:String(ids.provSur),productoNombre:'Adhesivo especial',cantidad:5}); assert.equal(r.status,200);
+assert.equal((await db.collection('pedidos_proveedor').findOne({productoNombre:'Adhesivo especial'})).cantidad,5);
+// marcar pedido en bloque
+r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p1._id],estado:'pedido'}); assert.equal(r.status,200); assert.equal(r.data.modificados,1);
+assert.equal((await api('GET','/api/pedidos-proveedor')).data.length,1,'por defecto solo pendientes');
+assert.equal((await api('GET','/api/pedidos-proveedor?estado=pedido')).data.length,1);
+assert.equal((await api('GET','/api/pedidos-proveedor?estado=todos&q=adhesivo')).data.length,1);
+r=await api('PUT',`/api/pedidos-proveedor/${p1._id}`,{proveedorId:String(ids.provAcme),productoNombre:'X',cantidad:1}); assert.equal(r.status,400,'ya pedido: no se edita');
+r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p1._id],estado:'recibido'}); assert.equal(r.status,200);
+r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p2._id],estado:'cancelado'}); assert.equal(r.status,200);
+assert.equal((await api('GET','/api/pedidos-proveedor')).data.length,0);
+r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p2._id],estado:'raro'}); assert.equal(r.status,400);
+// un usuario común no puede cancelar/editar lo de otro
+const otro={_id:new (require('mongodb').ObjectId)(),nombre:'Vendedor',rol:{protegido:false,modulos:['pedidos_proveedor']},orgIds:[String(ids.org)]};
+r=await api('POST','/api/pedidos-proveedor',{proveedorId:String(ids.provAcme),productoNombre:'Z',cantidad:1}); const p3=r.data;
+global.__testUser=otro;
+r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p3._id],estado:'cancelado'}); assert.equal(r.status,403);
+r=await api('PUT',`/api/pedidos-proveedor/${p3._id}`,{proveedorId:String(ids.provAcme),productoNombre:'Z',cantidad:9}); assert.equal(r.status,403);
+r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p3._id],estado:'pedido'}); assert.equal(r.status,200,'cualquiera puede marcarlo pedido');
+console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});

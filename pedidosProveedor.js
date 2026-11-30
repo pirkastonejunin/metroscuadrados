@@ -1,0 +1,177 @@
+// ---------------------------------------------------------------------------
+// Pedidos a proveedor (30/11/2026, pedido de Mato): cualquier usuario/vendedor que necesita pedir mercadería al proveedor lo anota acá
+// (cliente, proveedor, producto y cantidad) y el que compra ve la lista de pendientes agrupada por proveedor para hacer el pedido de
+// verdad. Es una "lista de pedidos pendientes", NO la orden de compra: no mueve stock ni saldos ni genera número fiscal.
+//
+// Colección pedidos_proveedor : { clienteId|null, clienteNombre (opcional: puede ser reposición sin cliente), proveedorId,
+//   proveedorNombre, productoId|null, sku, productoNombre (si no está en el catálogo se escribe a mano), cantidad, unidad, nota,
+//   estado (pendiente → pedido → recibido, o cancelado), creadoPorId, creadoPorNombre, pedidoEn, pedidoPorNombre, recibidoEn,
+//   canceladoEn, orgId, createdAt, updatedAt }
+// ---------------------------------------------------------------------------
+const express = require('express');
+const { MongoClient, ObjectId } = require('mongodb');
+const { authUsuario, requiereModulo, resolverOrg, filtroOrg, orgDelRegistro } = require('./usuarios');
+
+const router = express.Router();
+const DB_NAME = 'calculadora_m2';
+let mongoClient; let mongoConectando = null;
+async function getDb() {
+  if (!mongoClient) {
+    if (!mongoConectando) {
+      const nuevo = new MongoClient(process.env.MONGODB_URI);
+      mongoConectando = nuevo.connect().then(() => { mongoClient = nuevo; mongoConectando = null; }, (e) => { mongoConectando = null; throw e; });
+    }
+    await mongoConectando;
+  }
+  return mongoClient.db(DB_NAME);
+}
+async function conReintento(fn) {
+  try { return await fn(); } catch (e) { if (!require('./reintento').reintentable(e)) throw e; mongoClient = null; return await fn(); }
+}
+const toObjectId = (id) => { try { return new ObjectId(id); } catch (e) { return null; } };
+const err = (status, message) => Object.assign(new Error(message), { status });
+const txt = (v) => (v === undefined || v === null) ? '' : String(v).trim();
+const escRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ESTADOS = ['pendiente', 'pedido', 'recibido', 'cancelado'];
+const auth = [authUsuario, resolverOrg, requiereModulo('pedidos_proveedor'), orgDelRegistro('pedidos_proveedor')];
+
+function filtroBusqueda(q, campos) {
+  const palabras = txt(q).split(/\s+/).filter(Boolean).slice(0, 6);
+  if (!palabras.length) return {};
+  return { $and: palabras.map(p => { const re = new RegExp(escRe(p), 'i'); return { $or: campos.map(c => ({ [c]: re })) }; }) };
+}
+const nombreCliente = (c) => [c.apellidoRazonSocial, c.nombre].map(txt).filter(Boolean).join(' ');
+const nombreProveedor = (p) => txt(p.razonSocial) || txt(p.nombreFantasia);
+
+// ---- Buscadores para el formulario (el catálogo es enorme: siempre por texto y con tope)
+router.get('/clientes', auth, async (req, res) => {
+  try {
+    const match = Object.assign({ activo: { $ne: false } }, filtroBusqueda(req.query.q, ['apellidoRazonSocial', 'nombre']));
+    const lista = await conReintento(async () => (await getDb()).collection('clientes').find(match, { projection: { apellidoRazonSocial: 1, nombre: 1, telefono: 1, celular: 1 } }).sort({ apellidoRazonSocial: 1 }).limit(30).toArray());
+    res.json(lista.map(c => ({ _id: c._id, nombre: nombreCliente(c), telefono: c.celular || c.telefono || '' })));
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+router.get('/proveedores', auth, async (req, res) => {
+  try {
+    const match = Object.assign({ activo: { $ne: false } }, filtroBusqueda(req.query.q, ['razonSocial', 'nombreFantasia']));
+    const lista = await conReintento(async () => (await getDb()).collection('proveedores').find(match, { projection: { razonSocial: 1, nombreFantasia: 1 } }).sort({ razonSocial: 1 }).limit(50).toArray());
+    res.json(lista.map(p => ({ _id: p._id, nombre: nombreProveedor(p) })));
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+router.get('/productos', auth, async (req, res) => {
+  try {
+    const match = Object.assign({ activo: { $ne: false } }, filtroOrg(req), filtroBusqueda(req.query.q, ['sku', 'nombre']));
+    // ?proveedorId= trae primero los productos de ese proveedor (si el catálogo lo tiene cargado).
+    const lista = await conReintento(async () => (await getDb()).collection('productos_catalogo').find(match, { projection: { sku: 1, nombre: 1, unidad: 1, proveedorId: 1 } }).sort({ nombre: 1 }).limit(30).toArray());
+    const pid = txt(req.query.proveedorId);
+    if (pid) lista.sort((a, b) => (String(b.proveedorId) === pid) - (String(a.proveedorId) === pid));
+    res.json(lista.map(p => ({ _id: p._id, sku: p.sku || '', nombre: p.nombre, unidad: p.unidad || 'unidad', proveedorId: p.proveedorId || null })));
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// ---- Lista. ?estado=pendiente (por defecto) | pedido | recibido | cancelado | todos, ?proveedorId=, ?q=
+router.get('/', auth, async (req, res) => {
+  try {
+    const match = Object.assign({}, filtroOrg(req));
+    const estado = txt(req.query.estado) || 'pendiente';
+    if (estado !== 'todos') { if (!ESTADOS.includes(estado)) throw err(400, 'Estado inválido'); match.estado = estado; }
+    if (req.query.proveedorId) { const pid = toObjectId(req.query.proveedorId); if (!pid) throw err(400, 'Proveedor inválido'); match.proveedorId = pid; }
+    if (req.query.q) Object.assign(match, filtroBusqueda(req.query.q, ['clienteNombre', 'proveedorNombre', 'productoNombre', 'sku']));
+    const out = await conReintento(async () => {
+      const db = await getDb();
+      const lista = await db.collection('pedidos_proveedor').find(match).sort({ createdAt: 1 }).limit(1000).toArray();
+      const orgs = await db.collection('organizaciones').find({ _id: { $in: [...new Set(lista.map(p => String(p.orgId)))].map(toObjectId).filter(Boolean) } }, { projection: { nombre: 1 } }).toArray();
+      const nombres = Object.fromEntries(orgs.map(o => [String(o._id), o.nombre]));
+      return lista.map(p => Object.assign(p, { sucursal: nombres[String(p.orgId)] || '' }));
+    });
+    res.json(out);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Valida y arma los datos de un pedido (alta y edición).
+async function armarDatos(db, req, b) {
+  const proveedor = toObjectId(b.proveedorId) && await db.collection('proveedores').findOne({ _id: toObjectId(b.proveedorId) });
+  if (!proveedor) throw err(400, 'Elegí el proveedor de la lista');
+  const cantidad = Number(b.cantidad);
+  if (!Number.isFinite(cantidad) || cantidad <= 0) throw err(400, 'La cantidad tiene que ser un número mayor a 0');
+  let cliente = null;
+  if (txt(b.clienteId)) {
+    cliente = toObjectId(b.clienteId) && await db.collection('clientes').findOne({ _id: toObjectId(b.clienteId) });
+    if (!cliente) throw err(400, 'El cliente elegido no existe');
+  }
+  let producto = null;
+  if (txt(b.productoId)) {
+    producto = toObjectId(b.productoId) && await db.collection('productos_catalogo').findOne(Object.assign({ _id: toObjectId(b.productoId) }, filtroOrg(req)));
+    if (!producto) throw err(400, 'El producto elegido no existe');
+  }
+  const productoNombre = producto ? producto.nombre : txt(b.productoNombre);
+  if (!productoNombre) throw err(400, 'Falta el producto');
+  return {
+    clienteId: cliente ? cliente._id : null,
+    clienteNombre: cliente ? nombreCliente(cliente) : txt(b.clienteNombre),
+    proveedorId: proveedor._id, proveedorNombre: nombreProveedor(proveedor),
+    productoId: producto ? producto._id : null, sku: producto ? (producto.sku || '') : '', productoNombre,
+    cantidad, unidad: producto ? (producto.unidad || 'unidad') : (txt(b.unidad) || 'unidad'),
+    nota: txt(b.nota).slice(0, 500)
+  };
+}
+
+router.post('/', auth, async (req, res) => {
+  try {
+    const doc = await conReintento(async () => {
+      const db = await getDb();
+      const datos = await armarDatos(db, req, req.body || {});
+      const ahora = new Date();
+      const d = Object.assign(datos, {
+        estado: 'pendiente', creadoPorId: req.usuario._id, creadoPorNombre: req.usuario.nombre || '', orgId: req.orgId, createdAt: ahora, updatedAt: ahora
+      });
+      d._id = (await db.collection('pedidos_proveedor').insertOne(d)).insertedId;
+      return d;
+    });
+    res.json(doc);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Editar / cancelar: quien lo cargó o un administrador, y solo mientras no se pidió al proveedor.
+function puedeTocar(req, p) { return req.usuario.rol.protegido || String(p.creadoPorId) === String(req.usuario._id); }
+router.put('/:id', auth, async (req, res) => {
+  try {
+    const out = await conReintento(async () => {
+      const db = await getDb();
+      const p = await db.collection('pedidos_proveedor').findOne(Object.assign({ _id: toObjectId(req.params.id) }, filtroOrg(req)));
+      if (!p) throw err(404, 'Pedido no encontrado');
+      if (!puedeTocar(req, p)) throw err(403, 'Solo puede editarlo quien lo cargó o un administrador');
+      if (p.estado !== 'pendiente') throw err(400, 'Ya se pidió al proveedor: no se puede editar');
+      const datos = await armarDatos(db, req, req.body || {});
+      await db.collection('pedidos_proveedor').updateOne({ _id: p._id }, { $set: Object.assign(datos, { updatedAt: new Date() }) });
+      return { ok: true };
+    });
+    res.json(out);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Cambio de estado de uno o varios: { ids: [...], estado: 'pedido' | 'recibido' | 'cancelado' | 'pendiente' (deshacer) }
+router.post('/estado', auth, async (req, res) => {
+  try {
+    const { ids, estado } = req.body || {};
+    if (!ESTADOS.includes(estado)) throw err(400, 'Estado inválido');
+    const oids = (Array.isArray(ids) ? ids : []).map(toObjectId).filter(Boolean).slice(0, 500);
+    if (!oids.length) throw err(400, 'No elegiste ningún pedido');
+    const out = await conReintento(async () => {
+      const db = await getDb();
+      const col = db.collection('pedidos_proveedor');
+      const ps = await col.find(Object.assign({ _id: { $in: oids } }, filtroOrg(req))).toArray();
+      if (estado === 'cancelado' && ps.some(p => !puedeTocar(req, p))) throw err(403, 'Solo puede cancelar quien lo cargó o un administrador');
+      const ahora = new Date();
+      const set = { estado, updatedAt: ahora };
+      if (estado === 'pedido') Object.assign(set, { pedidoEn: ahora, pedidoPorNombre: req.usuario.nombre || '' });
+      if (estado === 'recibido') set.recibidoEn = ahora;
+      if (estado === 'cancelado') set.canceladoEn = ahora;
+      const r = await col.updateMany({ _id: { $in: ps.map(p => p._id) } }, { $set: set });
+      return { ok: true, modificados: r.modifiedCount };
+    });
+    res.json(out);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+module.exports = router;

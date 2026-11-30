@@ -89,6 +89,7 @@ app.use('/api/presupuestos', presupuestosRouter);
 const comprasRouter = require('./compras');
 app.use('/api/compras', comprasRouter);
 
+app.use('/api/pedidos-proveedor', require('./pedidosProveedor'));
 const gastosRouter = require('./gastos');
 app.use('/api/gastos', gastosRouter);
 

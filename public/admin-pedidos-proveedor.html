@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="es">
+<head><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pedidos a proveedor - Piedra Negra</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<script src="/enlace-resumen.js"></script>
+<script src="/nav-sidebar.js"></script>
+<script src="/btn-iconos.js"></script>
+<script src="/menu-acciones.js"></script>
+<style>
+  :root{
+    --bg:#f3f4f6; --card:#ffffff; --text:#171a1f; --muted:#6b7280;
+    --border:#e5e7eb; --accent:#ff5a36; --accent-soft:#ffe7de; --accent-ink:#ffffff;
+    --ok:#1f8a5f; --ok-soft:#e1f5ea;
+    --warn:#b7791f; --warn-soft:#fdf3d9;
+    --danger:#c53030; --danger-soft:#fbe4e1;
+    --info:#1d4ed8; --info-soft:#dbeafe;
+    --shadow:0 1px 2px rgba(17,20,24,.04), 0 8px 20px -12px rgba(17,20,24,.12);
+  }
+  *{box-sizing:border-box;}
+  body{font-family:"Manrope",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);margin:0;-webkit-font-smoothing:antialiased;}
+  header{background:var(--card);border-bottom:1px solid var(--border);padding:14px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;}
+  header .brand{display:flex;align-items:center;gap:10px;min-width:0;}
+  header h1{font-size:15px;margin:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  header button{background:transparent;border:1px solid var(--border);color:var(--muted);padding:7px 13px;border-radius:8px;cursor:pointer;font-size:13px;font-family:inherit;font-weight:600;flex-shrink:0;}
+  header button:hover{border-color:var(--danger);color:var(--danger);}
+  main{padding:20px;max-width:1200px;margin:0 auto;}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px;box-shadow:var(--shadow);}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px;font-weight:600;}
+  input,select,textarea{padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;width:100%;background:var(--bg);color:var(--text);font-family:inherit;}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);}
+  textarea{min-height:50px;font-family:inherit;}
+  .btn{background:var(--accent);color:var(--accent-ink);border:none;padding:9px 15px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:700;font-family:inherit;display:inline-block;text-decoration:none;}
+  .btn:hover{filter:brightness(0.94);}
+  .btn:disabled{opacity:.45;cursor:not-allowed;filter:none;}
+  .btn.secondary{background:var(--card);color:var(--text);border:1px solid var(--border);}
+  .btn.danger{background:var(--danger);}
+  .btn.small{padding:5px 10px;font-size:12px;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);}
+  th{color:var(--muted);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.04em;}
+  tr:hover td{background:var(--bg);}
+  .pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;}
+  .pill.activo{background:var(--ok-soft);color:var(--ok);}
+  .pill.anulada{background:var(--danger-soft);color:var(--danger);}
+  .pill.inactivo{background:var(--bg);color:var(--muted);}
+  .muted{color:var(--muted);font-size:12px;}
+  .hidden{display:none !important;}
+  .modal-bg{position:fixed;inset:0;background:rgba(17,20,24,.45);display:flex;align-items:flex-start;justify-content:center;padding:30px 16px;overflow:auto;z-index:500;}
+  .modal{background:var(--card);border-radius:16px;padding:20px;max-width:680px;width:100%;box-shadow:var(--shadow);}
+  .modal.wide{max-width:860px;}
+  .modal h2{margin-top:0;font-size:16px;}
+  .close-x{float:right;cursor:pointer;color:var(--muted);font-size:18px;}
+  .err{color:var(--danger);font-size:13px;margin:6px 0;}
+  .ok-msg{color:var(--ok);font-size:13px;margin:6px 0;}
+  #loginScreen{display:flex;align-items:center;justify-content:center;height:100vh;padding:16px;}
+  #loginScreen .card{width:300px;text-align:center;}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;}
+  .section-title{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--accent);border-bottom:1px solid var(--border);padding-bottom:6px;margin:14px 0 10px;}
+  .fila-item{display:flex;gap:8px;align-items:flex-end;margin-bottom:8px;}
+  .fila-item .campo-concepto{flex:2;min-width:0;}
+  .fila-item .campo-cant{flex:1;min-width:0;}
+  .fila-item .campo-precio{flex:1;min-width:0;}
+  .fila-item .campo-iva{flex:1;min-width:0;}
+  .fila-item .campo-subtotal{flex:1;min-width:0;text-align:right;font-weight:700;padding-top:8px;}
+  .fila-item .btn-quitar{flex-shrink:0;background:transparent;border:1px solid var(--border);color:var(--danger);border-radius:8px;width:36px;height:36px;font-size:15px;font-weight:700;cursor:pointer;}
+  .totales-box{background:var(--bg);border-radius:10px;padding:12px;margin-top:10px;font-size:13px;}
+  .totales-box .fila-total{display:flex;justify-content:space-between;padding:2px 0;}
+  .totales-box .fila-total.grande{font-size:16px;font-weight:800;border-top:1px solid var(--border);margin-top:6px;padding-top:8px;}
+  .detalle-pago{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px;}
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:#121316; --card:#1c1e22; --text:#f4f5f6; --muted:#9aa0a8;
+      --border:#2c2f34; --accent:#ff7a56; --accent-soft:#3a241f; --accent-ink:#121316;
+      --ok:#5fd39a; --ok-soft:#173328; --warn:#e0b64a; --warn-soft:#3a2f14;
+      --danger:#ff8080; --danger-soft:#3a1f1f;
+      --info:#7fa8ff; --info-soft:#1c2a4a;
+      --shadow:0 1px 2px rgba(0,0,0,.2), 0 8px 20px -12px rgba(0,0,0,.5);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg:#121316; --card:#1c1e22; --text:#f4f5f6; --muted:#9aa0a8;
+    --border:#2c2f34; --accent:#ff7a56; --accent-soft:#3a241f; --accent-ink:#121316;
+    --ok:#5fd39a; --ok-soft:#173328; --warn:#e0b64a; --warn-soft:#3a2f14;
+    --danger:#ff8080; --danger-soft:#3a1f1f;
+    --info:#7fa8ff; --info-soft:#1c2a4a;
+    --shadow:0 1px 2px rgba(0,0,0,.2), 0 8px 20px -12px rgba(0,0,0,.5);
+  }
+</style>
+<style>
+  .grupo{margin-bottom:16px;}
+  .grupo h3{margin:0 0 8px;font-size:15px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;}
+  .pill.pendiente{background:var(--warn-soft);color:var(--warn);}
+  .pill.pedido{background:var(--info-soft);color:var(--info);}
+  .pill.recibido{background:var(--ok-soft);color:var(--ok);}
+  .pill.cancelado{background:var(--danger-soft);color:var(--danger);}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;}
+  .opciones{position:absolute;z-index:600;background:var(--card);border:1px solid var(--border);border-radius:8px;max-height:220px;overflow:auto;width:100%;box-shadow:var(--shadow);}
+  .opciones div{padding:8px 10px;cursor:pointer;font-size:13px;}
+  .opciones div:hover{background:var(--bg);}
+  .campo{position:relative;}
+</style>
+</head>
+<body>
+<div id="loginScreen" class="hidden">
+  <div class="card">
+    <h2 style="margin-top:0;margin-bottom:14px">Pedidos a proveedor</h2>
+    <label>Usuario</label>
+    <input id="loginUser" autocapitalize="off" autocomplete="username" onkeydown="if(event.key==='Enter')document.getElementById('loginPass').focus()">
+    <label style="margin-top:8px">Contraseña</label>
+    <input type="password" id="loginPass" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()">
+    <div class="err" id="loginErr"></div>
+    <button class="btn" style="width:100%;margin-top:8px" onclick="login()">Entrar</button>
+  </div>
+</div>
+<div id="sinAccesoScreen" class="hidden">
+  <div class="card" style="max-width:340px;margin:80px auto;text-align:center">
+    <h2 style="margin-top:0">Sin acceso</h2>
+    <p class="muted">Tu usuario no tiene habilitado el módulo Pedidos a proveedor. Pedile a un administrador que te lo habilite desde Usuarios y roles.</p>
+    <button class="btn secondary" onclick="logout()">Cerrar sesión</button>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="brand"><h1>Pedidos a proveedor</h1></div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span class="muted" id="topbarUser" style="font-size:12px;font-weight:600;white-space:nowrap"></span>
+      <button onclick="logout()">Cerrar sesión</button>
+    </div>
+  </header>
+  <main>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div class="row" style="flex:1">
+          <div class="tabs" id="tabsEstado"></div>
+          <div style="flex:1;min-width:220px"><label>Buscar</label><input id="fBuscar" placeholder="Cliente, proveedor o producto…" oninput="buscarConEspera()"></div>
+        </div>
+        <button class="btn" onclick="abrirForm()">+ Anotar pedido</button>
+      </div>
+    </div>
+    <div id="lista"><div class="card muted">Cargando…</div></div>
+  </main>
+</div>
+<div id="modalRoot"></div>
+
+<script>
+const BASE = '/api/pedidos-proveedor';
+let TOKEN = localStorage.getItem('obras_admin_token') || '';
+let ORG = localStorage.getItem('obras_org_activo') || '';
+function headersAuth(extra){ const h = Object.assign({'x-admin-token':TOKEN}, extra||{}); if (ORG) h['x-org-id'] = ORG; return h; }
+function headersJson(){ return headersAuth({'Content-Type':'application/json'}); }
+function escapeHtml(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fechaCorta(iso){ return iso ? new Date(iso).toLocaleDateString('es-AR') : '—'; }
+function num(n){ return Number(n||0).toLocaleString('es-AR', {maximumFractionDigits:2}); }
+
+async function login(){
+  document.getElementById('loginErr').textContent = '';
+  try{
+    const r = await fetch('/api/usuarios/login', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({usuario: document.getElementById('loginUser').value, password: document.getElementById('loginPass').value})});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'Error');
+    TOKEN = data.token; localStorage.setItem('obras_admin_token', TOKEN);
+    await iniciarApp();
+  }catch(e){ document.getElementById('loginErr').textContent = e.message; }
+}
+function logout(){ localStorage.removeItem('obras_admin_token'); location.reload(); }
+function resolverOrgActiva(me){
+  const orgs = me.organizaciones || [];
+  if (orgs.some(o => o._id === ORG) || (me.puedeVerTodas && ORG === 'todas')) return;
+  const def = orgs.find(o => o.nombre === 'Piedra Negra');
+  ORG = orgs.length === 1 ? orgs[0]._id : (def ? def._id : (orgs[0] ? orgs[0]._id : (me.puedeVerTodas ? 'todas' : '')));
+  if (ORG) localStorage.setItem('obras_org_activo', ORG); else localStorage.removeItem('obras_org_activo');
+}
+let YO = {nombre:'', admin:false, id:''};
+async function iniciarApp(){
+  let me;
+  try{
+    const r = await fetch('/api/usuarios/me', {headers: headersAuth()});
+    if (!r.ok) { localStorage.removeItem('obras_admin_token'); TOKEN=''; document.getElementById('loginScreen').classList.remove('hidden'); return; }
+    me = await r.json();
+    YO = {nombre: (me.usuario && me.usuario.nombre) || '', admin: !!(me.rol && me.rol.protegido), id: String((me.usuario && me.usuario._id) || '')};
+    if (!(me.rol && (me.rol.protegido || (me.rol.modulos||[]).includes('pedidos_proveedor')))) {
+      document.getElementById('loginScreen').classList.add('hidden'); document.getElementById('sinAccesoScreen').classList.remove('hidden'); return;
+    }
+  }catch(e){ document.getElementById('loginErr').textContent = 'No se pudo validar la sesión.'; return; }
+  resolverOrgActiva(me);
+  PiedraSidebar.render(me, 'pedidos-proveedor', { ocultarOrg: true });
+  document.getElementById('loginScreen').classList.add('hidden'); document.getElementById('sinAccesoScreen').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  document.getElementById('topbarUser').textContent = YO.nombre;
+  pintarTabs(); await cargar();
+}
+if (TOKEN) iniciarApp(); else document.getElementById('loginScreen').classList.remove('hidden');
+function cerrarModal(){ document.getElementById('modalRoot').innerHTML = ''; }
+
+// ---------------- Lista ----------------
+const TABS = [['pendiente','Por pedir'],['pedido','Pedidos al proveedor'],['recibido','Recibidos'],['todos','Todos']];
+let estadoActual = 'pendiente', datos = [], seleccion = new Set();
+function pintarTabs(){
+  document.getElementById('tabsEstado').innerHTML = TABS.map(([k,l]) => `<button class="btn small ${k===estadoActual?'':'secondary'}" onclick="estadoActual='${k}';pintarTabs();cargar()">${l}</button>`).join('');
+}
+let _t; function buscarConEspera(){ clearTimeout(_t); _t = setTimeout(cargar, 300); }
+async function cargar(){
+  const q = document.getElementById('fBuscar').value.trim();
+  const r = await fetch(BASE + '?estado=' + estadoActual + (q ? '&q=' + encodeURIComponent(q) : ''), {headers: headersAuth()});
+  const d = await r.json();
+  if (!r.ok) { document.getElementById('lista').innerHTML = `<div class="card err">${escapeHtml(d.error)}</div>`; return; }
+  datos = d; seleccion = new Set(); pintar();
+}
+function pintar(){
+  const cont = document.getElementById('lista');
+  if (!datos.length) { cont.innerHTML = `<div class="card muted">No hay pedidos ${estadoActual==='pendiente'?'por pedir':'en esta vista'}.</div>`; return; }
+  const grupos = new Map();
+  datos.forEach(p => { const k = String(p.proveedorId); if (!grupos.has(k)) grupos.set(k, {nombre: p.proveedorNombre, items: []}); grupos.get(k).items.push(p); });
+  const verSuc = ORG === 'todas';
+  cont.innerHTML = [...grupos.entries()].sort((a,b) => a[1].nombre.localeCompare(b[1].nombre,'es')).map(([pid, g]) => `
+    <div class="card grupo">
+      <h3><span>${escapeHtml(g.nombre)} <span class="muted">(${g.items.length} ${g.items.length===1?'producto':'productos'})</span></span>
+        <span class="row" style="gap:6px">
+          <button data-iconizado="1" class="btn secondary small" onclick="copiarPedido('${pid}')">Copiar pedido</button>
+          <button class="btn secondary small" onclick="marcarGrupo('${pid}', 'pedido')">${estadoActual==='pendiente'?'Marcar todo como pedido':'Marcar todo como pedido'}</button>
+        </span></h3>
+      <table><thead><tr><th style="width:28px"></th><th>Producto</th><th>Cantidad</th><th>Cliente</th><th>Cargó</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${g.items.map(p => `<tr>
+        <td><input type="checkbox" style="width:auto" ${seleccion.has(String(p._id))?'checked':''} onchange="tildar('${p._id}', this.checked)"></td>
+        <td><b>${escapeHtml(p.productoNombre)}</b>${p.sku?` <span class="muted">${escapeHtml(p.sku)}</span>`:''}${p.nota?`<div class="muted">${escapeHtml(p.nota)}</div>`:''}</td>
+        <td>${num(p.cantidad)} ${escapeHtml(p.unidad||'')}</td>
+        <td>${escapeHtml(p.clienteNombre||'—')}</td>
+        <td>${escapeHtml(p.creadoPorNombre||'')}<div class="muted">${fechaCorta(p.createdAt)}${verSuc&&p.sucursal?' · '+escapeHtml(p.sucursal):''}</div></td>
+        <td><span class="pill ${p.estado}">${p.estado==='pedido'?'Pedido':p.estado==='pendiente'?'Por pedir':p.estado==='recibido'?'Recibido':'Cancelado'}</span></td>
+        <td style="white-space:nowrap">${acciones(p)}</td></tr>`).join('')}
+      </tbody></table>
+    </div>`).join('') + `<div class="card row" id="barraSel" style="display:none;gap:8px;position:sticky;bottom:10px"></div>`;
+  barra();
+}
+function acciones(p){
+  const b = [];
+  if (p.estado === 'pendiente') b.push(`<button class="btn small" onclick="cambiar(['${p._id}'],'pedido')">Pedido</button>`);
+  if (p.estado === 'pedido') { b.push(`<button class="btn small" onclick="cambiar(['${p._id}'],'recibido')">Recibido</button>`); b.push(`<button class="btn secondary small" onclick="cambiar(['${p._id}'],'pendiente')">Deshacer</button>`); }
+  if (p.estado === 'pendiente' && (YO.admin || String(p.creadoPorId) === YO.id)) { b.push(`<button class="btn secondary small" onclick="abrirForm('${p._id}')">Editar</button>`); b.push(`<button class="btn danger small" onclick="cancelar('${p._id}')">Cancelar</button>`); }
+  return b.join(' ');
+}
+function tildar(id, on){ on ? seleccion.add(id) : seleccion.delete(id); barra(); }
+function barra(){
+  const el = document.getElementById('barraSel'); if (!el) return;
+  el.style.display = seleccion.size ? 'flex' : 'none';
+  el.innerHTML = `<b>${seleccion.size} seleccionado(s)</b> <button class="btn small" onclick="cambiar([...seleccion],'pedido')">Marcar como pedido</button> <button class="btn secondary small" onclick="cambiar([...seleccion],'recibido')">Marcar como recibido</button>`;
+}
+async function cambiar(ids, estado){
+  const r = await fetch(BASE + '/estado', {method:'POST', headers: headersJson(), body: JSON.stringify({ids, estado})});
+  const d = await r.json(); if (!r.ok) { alert(d.error); return; }
+  cargar();
+}
+function marcarGrupo(pid){ cambiar(datos.filter(p => String(p.proveedorId) === pid && p.estado === 'pendiente').map(p => String(p._id)), 'pedido'); }
+function cancelar(id){ if (confirm('¿Cancelar este pedido?')) cambiar([id], 'cancelado'); }
+async function copiarPedido(pid){
+  const items = datos.filter(p => String(p.proveedorId) === pid);
+  const texto = 'Pedido para ' + items[0].proveedorNombre + ':\n' + items.map(p => `- ${num(p.cantidad)} ${p.unidad||''} ${p.sku?p.sku+' ':''}${p.productoNombre}${p.clienteNombre?' ('+p.clienteNombre+')':''}`).join('\n');
+  try { await navigator.clipboard.writeText(texto); alert('Pedido copiado: pegalo en WhatsApp o en un mail.'); } catch(e){ prompt('Copiá el pedido:', texto); }
+}
+
+// ---------------- Formulario ----------------
+let sel = {};
+function buscador(id, label, ruta, extra, placeholder){
+  return `<div class="campo"><label>${label}</label><input id="${id}Txt" placeholder="${placeholder}" autocomplete="off" oninput="buscar('${id}','${ruta}',true)" onfocus="buscar('${id}','${ruta}')" onblur="setTimeout(()=>cerrarOp('${id}'),200)"><div class="opciones hidden" id="${id}Op"></div></div>`;
+}
+function cerrarOp(id){ const e = document.getElementById(id+'Op'); if (e) e.classList.add('hidden'); }
+const _timers = {};
+function buscar(id, ruta, reset){
+  if (reset) sel[id] = null; // al tipear se descarta la elección anterior
+  clearTimeout(_timers[id]);
+  _timers[id] = setTimeout(async () => {
+    const q = document.getElementById(id+'Txt').value.trim();
+    const prov = sel.fpProveedor ? '&proveedorId=' + sel.fpProveedor._id : '';
+    const r = await fetch(`${BASE}/${ruta}?q=${encodeURIComponent(q)}${ruta==='productos'?prov:''}`, {headers: headersAuth()});
+    const lista = r.ok ? await r.json() : [];
+    const op = document.getElementById(id+'Op'); if (!op) return;
+    op._lista = lista;
+    op.innerHTML = lista.length ? lista.map((x,i) => `<div onmousedown="elegir('${id}',${i})">${escapeHtml((x.sku?x.sku+' — ':'')+x.nombre)}</div>`).join('') : '<div class="muted">Sin resultados</div>';
+    op.classList.remove('hidden');
+  }, 250);
+}
+function elegir(id, i){
+  const x = document.getElementById(id+'Op')._lista[i];
+  sel[id] = x; document.getElementById(id+'Txt').value = (x.sku?x.sku+' — ':'')+x.nombre; cerrarOp(id);
+  if (id === 'fpProducto' && x.unidad) document.getElementById('fpUnidad').textContent = x.unidad;
+  if (id === 'fpProducto' && x.proveedorId && !sel.fpProveedor) { fetch(`${BASE}/proveedores?q=`, {headers: headersAuth()}).then(r=>r.json()).then(ps => { const p = ps.find(z => String(z._id) === String(x.proveedorId)); if (p && !sel.fpProveedor) { sel.fpProveedor = p; document.getElementById('fpProveedorTxt').value = p.nombre; } }); }
+}
+function abrirForm(id){
+  const p = id ? datos.find(x => String(x._id) === id) : null;
+  sel = {};
+  if (p) { sel.fpProveedor = {_id: p.proveedorId, nombre: p.proveedorNombre}; if (p.clienteId) sel.fpCliente = {_id: p.clienteId, nombre: p.clienteNombre}; if (p.productoId) sel.fpProducto = {_id: p.productoId, nombre: p.productoNombre, sku: p.sku}; }
+  document.getElementById('modalRoot').innerHTML = `<div class="modal-bg"><div class="modal">
+    <span class="close-x" onclick="cerrarModal()">✕</span><h2>${p?'Editar pedido':'Anotar pedido a proveedor'}</h2>
+    <div style="display:grid;gap:12px">
+      ${buscador('fpCliente','Cliente (opcional: dejalo vacío si es reposición de stock)','clientes','','Buscá el cliente…')}
+      ${buscador('fpProveedor','Proveedor *','proveedores','','Buscá el proveedor…')}
+      ${buscador('fpProducto','Producto * (si no está en la lista, escribí el nombre)','productos','','Buscá por SKU o nombre…')}
+      <div class="row"><div style="width:140px"><label>Cantidad *</label><input id="fpCantidad" type="number" min="0" step="any" value="${p?p.cantidad:''}"></div><div class="muted" id="fpUnidad" style="padding-bottom:10px">${p?escapeHtml(p.unidad||''):''}</div></div>
+      <div><label>Nota (opcional)</label><input id="fpNota" maxlength="500" placeholder="Ej: urgente, color, medida…" value="${p?escapeHtml(p.nota||''):''}"></div>
+      <div class="err" id="fpErr"></div>
+      <div class="row" style="justify-content:flex-end"><button data-iconizado="1" class="btn secondary" onclick="cerrarModal()">Cancelar</button><button data-iconizado="1" class="btn" id="fpGuardar" onclick="guardarForm('${id||''}')">Guardar</button></div>
+    </div></div></div>`;
+  if (p) { document.getElementById('fpProveedorTxt').value = p.proveedorNombre; document.getElementById('fpClienteTxt').value = p.clienteNombre || ''; document.getElementById('fpProductoTxt').value = (p.sku?p.sku+' — ':'')+p.productoNombre; }
+}
+async function guardarForm(id){
+  const err = document.getElementById('fpErr'); err.textContent = '';
+  const libre = document.getElementById('fpProductoTxt').value.trim();
+  const body = {
+    clienteId: sel.fpCliente ? sel.fpCliente._id : '', clienteNombre: sel.fpCliente ? '' : document.getElementById('fpClienteTxt').value.trim(),
+    proveedorId: sel.fpProveedor ? sel.fpProveedor._id : '',
+    productoId: sel.fpProducto ? sel.fpProducto._id : '', productoNombre: sel.fpProducto ? '' : libre,
+    unidad: document.getElementById('fpUnidad').textContent.trim(),
+    cantidad: document.getElementById('fpCantidad').value, nota: document.getElementById('fpNota').value
+  };
+  if (!body.proveedorId) { err.textContent = 'Elegí el proveedor de la lista (tocá una opción).'; return; }
+  const btn = document.getElementById('fpGuardar'); btn.disabled = true;
+  try{
+    const r = await fetch(id ? `${BASE}/${id}` : BASE, {method: id?'PUT':'POST', headers: headersJson(), body: JSON.stringify(body)});
+    const d = await r.json(); if (!r.ok) throw new Error(d.error);
+    cerrarModal(); cargar();
+  }catch(e){ err.textContent = e.message; btn.disabled = false; }
+}
+</script>
+</body>
+</html>
