@@ -34,4 +34,14 @@ global.__testUser=otro;
 r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p3._id],estado:'cancelado'}); assert.equal(r.status,403);
 r=await api('PUT',`/api/pedidos-proveedor/${p3._id}`,{proveedorId:String(ids.provAcme),productoNombre:'Z',cantidad:9}); assert.equal(r.status,403);
 r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p3._id],estado:'pedido'}); assert.equal(r.status,200,'cualquiera puede marcarlo pedido');
+// productos del cliente + carga por lote
+await db.collection('ventas').insertOne({numero:9,clienteId:ids.cliente,estado:'pendiente',fecha:new Date(),orgId:ids.org,items:[{productoId:ids.cem50,sku:'CEM50',nombre:'Cemento Portland 50 kg',cantidad:4}]});
+await db.collection('productos_catalogo').updateOne({_id:ids.cem50},{$set:{proveedorId:ids.provAcme}});
+r=await api('GET',`/api/pedidos-proveedor/productos-cliente?clienteId=${ids.cliente}`); assert.equal(r.status,200); assert.equal(r.data.length,1); assert.equal(r.data[0].nombre,'Cemento Portland 50 kg'); assert.equal(r.data[0].proveedorNombre,'Acme SA'); assert.equal(r.data[0].unidad,'unidad');
+r=await api('GET','/api/pedidos-proveedor/productos-cliente?clienteId=zz'); assert.equal(r.status,400);
+r=await api('POST','/api/pedidos-proveedor/lote',{clienteId:String(ids.cliente),items:[{proveedorId:String(ids.provAcme),productoId:String(ids.cem50),cantidad:4},{proveedorId:String(ids.provSur),productoNombre:'Piso',cantidad:10,unidad:'m2'}]}); assert.equal(r.status,200,JSON.stringify(r.data)); assert.equal(r.data.cantidad,2);
+assert.equal(await db.collection('pedidos_proveedor').countDocuments({clienteNombre:'Cliente SA',createdAt:{$gt:new Date(Date.now()-60000)},productoNombre:'Piso'}),1);
+const antes=await db.collection('pedidos_proveedor').countDocuments();
+r=await api('POST','/api/pedidos-proveedor/lote',{items:[{proveedorId:String(ids.provAcme),productoNombre:'A',cantidad:1},{proveedorId:String(ids.provAcme),productoNombre:'B',cantidad:0}]}); assert.equal(r.status,400); assert(/Producto 2/.test(r.data.error));
+assert.equal(await db.collection('pedidos_proveedor').countDocuments(),antes,'todo o nada');
 console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});

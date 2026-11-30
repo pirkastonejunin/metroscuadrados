@@ -267,19 +267,19 @@ async function copiarPedido(pid){
 }
 
 // ---------------- Formulario ----------------
-let sel = {};
-function buscador(id, label, ruta, extra, placeholder){
-  return `<div class="campo"><label>${label}</label><input id="${id}Txt" placeholder="${placeholder}" autocomplete="off" oninput="buscar('${id}','${ruta}',true)" onfocus="buscar('${id}','${ruta}')" onblur="setTimeout(()=>cerrarOp('${id}'),200)"><div class="opciones hidden" id="${id}Op"></div></div>`;
+// Cliente arriba (opcional) + varias líneas de producto. Al elegir cliente se ofrecen los productos de sus ventas y presupuestos.
+let sel = {}, lineas = [], sigLinea = 1, editandoId = '', prodsCliente = [];
+function buscador(id, label, ruta, placeholder, valor){
+  return `<div class="campo"><label>${label}</label><input id="${id}Txt" placeholder="${placeholder}" autocomplete="off" value="${escapeHtml(valor||'')}" oninput="buscar('${id}','${ruta}',true)" onfocus="buscar('${id}','${ruta}')" onblur="setTimeout(()=>cerrarOp('${id}'),200)"><div class="opciones hidden" id="${id}Op"></div></div>`;
 }
 function cerrarOp(id){ const e = document.getElementById(id+'Op'); if (e) e.classList.add('hidden'); }
 const _timers = {};
 function buscar(id, ruta, reset){
-  if (reset) sel[id] = null; // al tipear se descarta la elección anterior
+  if (reset) sel[id] = null;
   clearTimeout(_timers[id]);
   _timers[id] = setTimeout(async () => {
     const q = document.getElementById(id+'Txt').value.trim();
-    const prov = sel.fpProveedor ? '&proveedorId=' + sel.fpProveedor._id : '';
-    const r = await fetch(`${BASE}/${ruta}?q=${encodeURIComponent(q)}${ruta==='productos'?prov:''}`, {headers: headersAuth()});
+    const r = await fetch(`${BASE}/${ruta}?q=${encodeURIComponent(q)}`, {headers: headersAuth()});
     const lista = r.ok ? await r.json() : [];
     const op = document.getElementById(id+'Op'); if (!op) return;
     op._lista = lista;
@@ -290,40 +290,90 @@ function buscar(id, ruta, reset){
 function elegir(id, i){
   const x = document.getElementById(id+'Op')._lista[i];
   sel[id] = x; document.getElementById(id+'Txt').value = (x.sku?x.sku+' — ':'')+x.nombre; cerrarOp(id);
-  if (id === 'fpProducto' && x.unidad) document.getElementById('fpUnidad').value = /m2|m²/i.test(x.unidad) ? 'm2' : 'unidad';
-  if (id === 'fpProducto' && x.proveedorId && !sel.fpProveedor) { fetch(`${BASE}/proveedores?q=`, {headers: headersAuth()}).then(r=>r.json()).then(ps => { const p = ps.find(z => String(z._id) === String(x.proveedorId)); if (p && !sel.fpProveedor) { sel.fpProveedor = p; document.getElementById('fpProveedorTxt').value = p.nombre; } }); }
+  if (id === 'fpCliente') { cargarProductosCliente(x._id); return; }
+  const n = id.slice(2); // lpN = producto de la línea N
+  if (id.startsWith('lp')) {
+    const u = document.getElementById('lu'+n); if (u && x.unidad) u.value = /m2|m²/i.test(x.unidad) ? 'm2' : 'unidad';
+    if (x.proveedorId && !sel['lv'+n]) { sel['lv'+n] = {_id: x.proveedorId, nombre: x.proveedorNombre}; const t = document.getElementById('lv'+n+'Txt'); if (t) t.value = x.proveedorNombre || ''; }
+  }
+}
+async function cargarProductosCliente(clienteId){
+  const r = await fetch(`${BASE}/productos-cliente?clienteId=${clienteId}`, {headers: headersAuth()});
+  prodsCliente = r.ok ? await r.json() : [];
+  pintarProdsCliente();
+}
+function pintarProdsCliente(){
+  const el = document.getElementById('prodsCliente'); if (!el) return;
+  if (!sel.fpCliente) { el.innerHTML = ''; return; }
+  el.innerHTML = prodsCliente.length
+    ? `<label>Productos de ${escapeHtml(sel.fpCliente.nombre)} (tocá para agregarlos al pedido)</label><div style="max-height:170px;overflow:auto;border:1px solid var(--border);border-radius:8px">` + prodsCliente.map((x,i) => `<div style="padding:7px 10px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:8px;align-items:center"><span>${escapeHtml(x.nombre)} <span class="muted">${escapeHtml(x.sku)} · ${escapeHtml(x.origen)} · ${num(x.cantidad)} ${x.unidad==='m2'?'m²':'u.'}</span></span><button data-iconizado="1" type="button" class="btn secondary small" onclick="agregarDeCliente(${i})">+ Agregar</button></div>`).join('') + '</div>'
+    : `<div class="muted">Este cliente no tiene productos en ventas ni presupuestos. Agregalos a mano abajo.</div>`;
+}
+function agregarDeCliente(i){
+  const x = prodsCliente[i]; sincronizar();
+  if (lineas.length === 1 && !lineas[0].prod && !lineas[0].prodTxt && !lineas[0].cantidad) lineas = [];
+  const n = sigLinea++;
+  lineas.push({n, prod: {_id: x.productoId, nombre: x.nombre, sku: x.sku}, prodTxt: (x.sku?x.sku+' — ':'')+x.nombre, prov: x.proveedorId ? {_id: x.proveedorId, nombre: x.proveedorNombre} : null, cantidad: x.cantidad || '', unidad: x.unidad, nota: ''});
+  sel['lp'+n] = lineas[lineas.length-1].prod; if (x.proveedorId) sel['lv'+n] = lineas[lineas.length-1].prov;
+  pintarLineas();
+}
+function nuevaLinea(){ sincronizar(); const n = sigLinea++; lineas.push({n, prod:null, prodTxt:'', prov:null, cantidad:'', unidad:'unidad', nota:''}); pintarLineas(); }
+function quitarLinea(n){ sincronizar(); lineas = lineas.filter(l => l.n !== n); if (!lineas.length) nuevaLinea(); else pintarLineas(); }
+function sincronizar(){
+  lineas.forEach(l => {
+    const g = (id) => document.getElementById(id);
+    if (!g('lp'+l.n+'Txt')) return;
+    l.prodTxt = g('lp'+l.n+'Txt').value; l.prod = sel['lp'+l.n] || null;
+    l.provTxt = g('lv'+l.n+'Txt').value; l.prov = sel['lv'+l.n] || null;
+    l.cantidad = g('lc'+l.n).value; l.unidad = g('lu'+l.n).value; l.nota = g('ln'+l.n).value;
+  });
+}
+function pintarLineas(){
+  document.getElementById('lineas').innerHTML = lineas.map(l => `<div class="card" style="margin:0 0 8px;padding:10px;background:var(--bg)">
+    <div style="display:grid;gap:8px">
+      ${buscador('lp'+l.n,'Producto * (si no está en la lista, escribí el nombre)','productos','Buscá por SKU o nombre…', l.prodTxt)}
+      ${buscador('lv'+l.n,'Proveedor *','proveedores','Buscá el proveedor…', l.prov ? l.prov.nombre : (l.provTxt||''))}
+      <div class="row"><div style="width:120px"><label>Cantidad *</label><input id="lc${l.n}" type="number" min="0" step="any" value="${l.cantidad}"></div>
+        <div style="width:130px"><label>En</label><select id="lu${l.n}"><option value="unidad" ${l.unidad!=='m2'?'selected':''}>Unidades</option><option value="m2" ${l.unidad==='m2'?'selected':''}>m²</option></select></div>
+        <div style="flex:1;min-width:140px"><label>Nota (opcional)</label><input id="ln${l.n}" maxlength="500" value="${escapeHtml(l.nota||'')}"></div>
+        ${editandoId ? '' : `<button data-iconizado="1" type="button" class="btn danger small" title="Quitar" onclick="quitarLinea(${l.n})">✕</button>`}</div>
+    </div></div>`).join('');
 }
 function abrirForm(id){
   const p = id ? datos.find(x => String(x._id) === id) : null;
-  sel = {};
-  if (p) { sel.fpProveedor = {_id: p.proveedorId, nombre: p.proveedorNombre}; if (p.clienteId) sel.fpCliente = {_id: p.clienteId, nombre: p.clienteNombre}; if (p.productoId) sel.fpProducto = {_id: p.productoId, nombre: p.productoNombre, sku: p.sku}; }
-  document.getElementById('modalRoot').innerHTML = `<div class="modal-bg"><div class="modal">
+  sel = {}; prodsCliente = []; editandoId = id || ''; sigLinea = 1; lineas = [];
+  const n = sigLinea++;
+  if (p) {
+    if (p.clienteId) sel.fpCliente = {_id: p.clienteId, nombre: p.clienteNombre};
+    sel['lv'+n] = {_id: p.proveedorId, nombre: p.proveedorNombre}; if (p.productoId) sel['lp'+n] = {_id: p.productoId, nombre: p.productoNombre, sku: p.sku};
+    lineas.push({n, prod: sel['lp'+n]||null, prodTxt: (p.sku?p.sku+' — ':'')+p.productoNombre, prov: sel['lv'+n], cantidad: p.cantidad, unidad: p.unidad, nota: p.nota||''});
+  } else lineas.push({n, prod:null, prodTxt:'', prov:null, cantidad:'', unidad:'unidad', nota:''});
+  document.getElementById('modalRoot').innerHTML = `<div class="modal-bg"><div class="modal wide">
     <span class="close-x" onclick="cerrarModal()">✕</span><h2>${p?'Editar pedido':'Anotar pedido a proveedor'}</h2>
     <div style="display:grid;gap:12px">
-      ${buscador('fpCliente','Cliente (opcional: dejalo vacío si es reposición de stock)','clientes','','Buscá el cliente…')}
-      ${buscador('fpProveedor','Proveedor *','proveedores','','Buscá el proveedor…')}
-      ${buscador('fpProducto','Producto * (si no está en la lista, escribí el nombre)','productos','','Buscá por SKU o nombre…')}
-      <div class="row"><div style="width:140px"><label>Cantidad *</label><input id="fpCantidad" type="number" min="0" step="any" value="${p?p.cantidad:''}"></div><div style="width:150px"><label>En</label><select id="fpUnidad"><option value="unidad" ${(!p||p.unidad!=='m2')?'selected':''}>Unidades</option><option value="m2" ${(p&&p.unidad==='m2')?'selected':''}>m²</option></select></div></div>
-      <div><label>Nota (opcional)</label><input id="fpNota" maxlength="500" placeholder="Ej: urgente, color, medida…" value="${p?escapeHtml(p.nota||''):''}"></div>
+      ${buscador('fpCliente','Cliente (opcional: dejalo vacío si es reposición de stock)','clientes','Buscá el cliente…', p ? p.clienteNombre : '')}
+      <div id="prodsCliente"></div>
+      <div id="lineas"></div>
+      ${p ? '' : '<div><button data-iconizado="1" type="button" class="btn secondary small" onclick="nuevaLinea()">+ Agregar otro producto</button></div>'}
       <div class="err" id="fpErr"></div>
-      <div class="row" style="justify-content:flex-end"><button data-iconizado="1" class="btn secondary" onclick="cerrarModal()">Cancelar</button><button data-iconizado="1" class="btn" id="fpGuardar" onclick="guardarForm('${id||''}')">Guardar</button></div>
+      <div class="row" style="justify-content:flex-end"><button data-iconizado="1" class="btn secondary" onclick="cerrarModal()">Cancelar</button><button data-iconizado="1" class="btn" id="fpGuardar" onclick="guardarForm()">Guardar</button></div>
     </div></div></div>`;
-  if (p) { document.getElementById('fpProveedorTxt').value = p.proveedorNombre; document.getElementById('fpClienteTxt').value = p.clienteNombre || ''; document.getElementById('fpProductoTxt').value = (p.sku?p.sku+' — ':'')+p.productoNombre; }
+  pintarLineas();
+  if (sel.fpCliente) cargarProductosCliente(sel.fpCliente._id);
 }
-async function guardarForm(id){
+async function guardarForm(){
   const err = document.getElementById('fpErr'); err.textContent = '';
-  const libre = document.getElementById('fpProductoTxt').value.trim();
-  const body = {
-    clienteId: sel.fpCliente ? sel.fpCliente._id : '', clienteNombre: sel.fpCliente ? '' : document.getElementById('fpClienteTxt').value.trim(),
-    proveedorId: sel.fpProveedor ? sel.fpProveedor._id : '',
-    productoId: sel.fpProducto ? sel.fpProducto._id : '', productoNombre: sel.fpProducto ? '' : libre,
-    unidad: document.getElementById('fpUnidad').value,
-    cantidad: document.getElementById('fpCantidad').value, nota: document.getElementById('fpNota').value
-  };
-  if (!body.proveedorId) { err.textContent = 'Elegí el proveedor de la lista (tocá una opción).'; return; }
+  sincronizar();
+  const clienteId = sel.fpCliente ? sel.fpCliente._id : '';
+  const clienteNombre = sel.fpCliente ? '' : document.getElementById('fpClienteTxt').value.trim();
+  const items = lineas.map(l => ({ proveedorId: l.prov ? l.prov._id : '', productoId: l.prod ? l.prod._id : '', productoNombre: l.prod ? '' : l.prodTxt.trim(), cantidad: l.cantidad, unidad: l.unidad, nota: l.nota }));
+  const faltaProv = items.findIndex(i => !i.proveedorId);
+  if (faltaProv >= 0) { err.textContent = `Producto ${faltaProv+1}: elegí el proveedor de la lista (tocá una opción).`; return; }
   const btn = document.getElementById('fpGuardar'); btn.disabled = true;
   try{
-    const r = await fetch(id ? `${BASE}/${id}` : BASE, {method: id?'PUT':'POST', headers: headersJson(), body: JSON.stringify(body)});
+    const r = editandoId
+      ? await fetch(`${BASE}/${editandoId}`, {method:'PUT', headers: headersJson(), body: JSON.stringify(Object.assign({clienteId, clienteNombre}, items[0]))})
+      : await fetch(`${BASE}/lote`, {method:'POST', headers: headersJson(), body: JSON.stringify({clienteId, clienteNombre, items})});
     const d = await r.json(); if (!r.ok) throw new Error(d.error);
     cerrarModal(); cargar();
   }catch(e){ err.textContent = e.message; btn.disabled = false; }

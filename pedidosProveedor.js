@@ -65,7 +65,43 @@ router.get('/productos', auth, async (req, res) => {
     const lista = await conReintento(async () => (await getDb()).collection('productos_catalogo').find(match, { projection: { sku: 1, nombre: 1, unidad: 1, proveedorId: 1 } }).sort({ nombre: 1 }).limit(30).toArray());
     const pid = txt(req.query.proveedorId);
     if (pid) lista.sort((a, b) => (String(b.proveedorId) === pid) - (String(a.proveedorId) === pid));
-    res.json(lista.map(p => ({ _id: p._id, sku: p.sku || '', nombre: p.nombre, unidad: p.unidad || 'unidad', proveedorId: p.proveedorId || null })));
+    const provIds = [...new Set(lista.map(p => p.proveedorId).filter(Boolean).map(String))].map(toObjectId).filter(Boolean);
+    const provs = provIds.length ? await conReintento(async () => (await getDb()).collection('proveedores').find({ _id: { $in: provIds } }, { projection: { razonSocial: 1, nombreFantasia: 1 } }).toArray()) : [];
+    const provN = Object.fromEntries(provs.map(p => [String(p._id), nombreProveedor(p)]));
+    res.json(lista.map(p => ({ _id: p._id, sku: p.sku || '', nombre: p.nombre, unidad: p.unidad || 'unidad', proveedorId: p.proveedorId || null, proveedorNombre: p.proveedorId ? (provN[String(p.proveedorId)] || '') : '' })));
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Productos de un cliente (para no volver a tipearlos): lo que figura en sus ventas y presupuestos más recientes, sin repetir.
+router.get('/productos-cliente', auth, async (req, res) => {
+  try {
+    const cid = toObjectId(req.query.clienteId);
+    if (!cid) throw err(400, 'clienteId inválido');
+    const out = await conReintento(async () => {
+      const db = await getDb();
+      const base = Object.assign({ clienteId: cid, estado: { $nin: ['anulada', 'anulado', 'rechazada', 'rechazado'] } }, filtroOrg(req));
+      const [ventas, presus] = await Promise.all([
+        db.collection('ventas').find(base, { projection: { numero: 1, fecha: 1, items: 1 } }).sort({ fecha: -1 }).limit(30).toArray(),
+        db.collection('presupuestos').find(base, { projection: { numero: 1, fecha: 1, items: 1 } }).sort({ fecha: -1 }).limit(30).toArray()
+      ]);
+      const docs = [...ventas.map(d => ({ d, tipo: 'Venta' })), ...presus.map(d => ({ d, tipo: 'Presupuesto' }))].sort((a, b) => new Date(b.d.fecha) - new Date(a.d.fecha));
+      const vistos = new Map();
+      for (const { d, tipo } of docs) for (const it of (d.items || [])) {
+        const k = it.productoId && String(it.productoId); if (!k || vistos.has(k)) continue;
+        vistos.set(k, { productoId: it.productoId, sku: it.sku || '', nombre: it.nombre || '', cantidad: it.cantidad || 0, origen: `${tipo} Nº ${d.numero}`, fecha: d.fecha });
+      }
+      const lista = [...vistos.values()].slice(0, 60);
+      const prods = await db.collection('productos_catalogo').find({ _id: { $in: lista.map(x => x.productoId) } }, { projection: { sku: 1, nombre: 1, unidad: 1, proveedorId: 1 } }).toArray();
+      const pm = Object.fromEntries(prods.map(p => [String(p._id), p]));
+      const provIds = [...new Set(prods.map(p => p.proveedorId).filter(Boolean).map(String))].map(toObjectId).filter(Boolean);
+      const provs = provIds.length ? await db.collection('proveedores').find({ _id: { $in: provIds } }, { projection: { razonSocial: 1, nombreFantasia: 1 } }).toArray() : [];
+      const provN = Object.fromEntries(provs.map(p => [String(p._id), nombreProveedor(p)]));
+      return lista.filter(x => pm[String(x.productoId)]).map(x => {
+        const p = pm[String(x.productoId)];
+        return Object.assign(x, { sku: p.sku || x.sku, nombre: p.nombre || x.nombre, unidad: /m2|m²/i.test(p.unidad || '') ? 'm2' : 'unidad', proveedorId: p.proveedorId || null, proveedorNombre: p.proveedorId ? (provN[String(p.proveedorId)] || '') : '' });
+      });
+    });
+    res.json(out);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
@@ -136,6 +172,29 @@ router.post('/', auth, async (req, res) => {
       return d;
     });
     res.json(doc);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Varios productos de una vez para el mismo cliente: { clienteId?, clienteNombre?, items: [{ proveedorId, productoId?, productoNombre?, cantidad, unidad, nota }] }. Todo o nada.
+router.post('/lote', auth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const items = Array.isArray(b.items) ? b.items : [];
+    if (!items.length) throw err(400, 'Agregá al menos un producto');
+    if (items.length > 100) throw err(400, 'Máximo 100 productos por vez');
+    const docs = await conReintento(async () => {
+      const db = await getDb();
+      const ahora = new Date();
+      const armados = [];
+      for (let i = 0; i < items.length; i++) {
+        try { armados.push(await armarDatos(db, req, Object.assign({}, items[i], { clienteId: b.clienteId, clienteNombre: b.clienteNombre }))); }
+        catch (e) { throw err(e.status || 400, `Producto ${i + 1}: ${e.message}`); }
+      }
+      const docs = armados.map(d => Object.assign(d, { estado: 'pendiente', creadoPorId: req.usuario._id, creadoPorNombre: req.usuario.nombre || '', orgId: req.orgId, createdAt: ahora, updatedAt: ahora }));
+      await db.collection('pedidos_proveedor').insertMany(docs);
+      return docs;
+    });
+    res.json({ ok: true, cantidad: docs.length });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
