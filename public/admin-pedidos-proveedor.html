@@ -231,7 +231,7 @@ function pintar(){
       ${g.items.map(p => `<tr>
         <td><input type="checkbox" style="width:auto" ${seleccion.has(String(p._id))?'checked':''} onchange="tildar('${p._id}', this.checked)"></td>
         <td><b>${escapeHtml(p.productoNombre)}</b>${p.sku?` <span class="muted">${escapeHtml(p.sku)}</span>`:''}${p.nota?`<div class="muted">${escapeHtml(p.nota)}</div>`:''}</td>
-        <td>${num(p.cantidad)} ${escapeHtml(p.unidad||'')}</td>
+        <td>${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'}</td>
         <td>${escapeHtml(p.clienteNombre||'—')}</td>
         <td>${escapeHtml(p.creadoPorNombre||'')}<div class="muted">${fechaCorta(p.createdAt)}${verSuc&&p.sucursal?' · '+escapeHtml(p.sucursal):''}</div></td>
         <td><span class="pill ${p.estado}">${p.estado==='pedido'?'Pedido':p.estado==='pendiente'?'Por pedir':p.estado==='recibido'?'Recibido':'Cancelado'}</span></td>
@@ -262,7 +262,7 @@ function marcarGrupo(pid){ cambiar(datos.filter(p => String(p.proveedorId) === p
 function cancelar(id){ if (confirm('¿Cancelar este pedido?')) cambiar([id], 'cancelado'); }
 async function copiarPedido(pid){
   const items = datos.filter(p => String(p.proveedorId) === pid);
-  const texto = 'Pedido para ' + items[0].proveedorNombre + ':\n' + items.map(p => `- ${num(p.cantidad)} ${p.unidad||''} ${p.sku?p.sku+' ':''}${p.productoNombre}${p.clienteNombre?' ('+p.clienteNombre+')':''}`).join('\n');
+  const texto = 'Pedido para ' + items[0].proveedorNombre + ':\n' + items.map(p => `- ${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'} ${p.sku?p.sku+' ':''}${p.productoNombre}${p.clienteNombre?' ('+p.clienteNombre+')':''}`).join('\n');
   try { await navigator.clipboard.writeText(texto); alert('Pedido copiado: pegalo en WhatsApp o en un mail.'); } catch(e){ prompt('Copiá el pedido:', texto); }
 }
 
@@ -290,7 +290,7 @@ function buscar(id, ruta, reset){
 function elegir(id, i){
   const x = document.getElementById(id+'Op')._lista[i];
   sel[id] = x; document.getElementById(id+'Txt').value = (x.sku?x.sku+' — ':'')+x.nombre; cerrarOp(id);
-  if (id === 'fpProducto' && x.unidad) document.getElementById('fpUnidad').textContent = x.unidad;
+  if (id === 'fpProducto' && x.unidad) document.getElementById('fpUnidad').value = /m2|m²/i.test(x.unidad) ? 'm2' : 'unidad';
   if (id === 'fpProducto' && x.proveedorId && !sel.fpProveedor) { fetch(`${BASE}/proveedores?q=`, {headers: headersAuth()}).then(r=>r.json()).then(ps => { const p = ps.find(z => String(z._id) === String(x.proveedorId)); if (p && !sel.fpProveedor) { sel.fpProveedor = p; document.getElementById('fpProveedorTxt').value = p.nombre; } }); }
 }
 function abrirForm(id){
@@ -303,7 +303,7 @@ function abrirForm(id){
       ${buscador('fpCliente','Cliente (opcional: dejalo vacío si es reposición de stock)','clientes','','Buscá el cliente…')}
       ${buscador('fpProveedor','Proveedor *','proveedores','','Buscá el proveedor…')}
       ${buscador('fpProducto','Producto * (si no está en la lista, escribí el nombre)','productos','','Buscá por SKU o nombre…')}
-      <div class="row"><div style="width:140px"><label>Cantidad *</label><input id="fpCantidad" type="number" min="0" step="any" value="${p?p.cantidad:''}"></div><div class="muted" id="fpUnidad" style="padding-bottom:10px">${p?escapeHtml(p.unidad||''):''}</div></div>
+      <div class="row"><div style="width:140px"><label>Cantidad *</label><input id="fpCantidad" type="number" min="0" step="any" value="${p?p.cantidad:''}"></div><div style="width:150px"><label>En</label><select id="fpUnidad"><option value="unidad" ${(!p||p.unidad!=='m2')?'selected':''}>Unidades</option><option value="m2" ${(p&&p.unidad==='m2')?'selected':''}>m²</option></select></div></div>
       <div><label>Nota (opcional)</label><input id="fpNota" maxlength="500" placeholder="Ej: urgente, color, medida…" value="${p?escapeHtml(p.nota||''):''}"></div>
       <div class="err" id="fpErr"></div>
       <div class="row" style="justify-content:flex-end"><button data-iconizado="1" class="btn secondary" onclick="cerrarModal()">Cancelar</button><button data-iconizado="1" class="btn" id="fpGuardar" onclick="guardarForm('${id||''}')">Guardar</button></div>
@@ -317,7 +317,7 @@ async function guardarForm(id){
     clienteId: sel.fpCliente ? sel.fpCliente._id : '', clienteNombre: sel.fpCliente ? '' : document.getElementById('fpClienteTxt').value.trim(),
     proveedorId: sel.fpProveedor ? sel.fpProveedor._id : '',
     productoId: sel.fpProducto ? sel.fpProducto._id : '', productoNombre: sel.fpProducto ? '' : libre,
-    unidad: document.getElementById('fpUnidad').textContent.trim(),
+    unidad: document.getElementById('fpUnidad').value,
     cantidad: document.getElementById('fpCantidad').value, nota: document.getElementById('fpNota').value
   };
   if (!body.proveedorId) { err.textContent = 'Elegí el proveedor de la lista (tocá una opción).'; return; }

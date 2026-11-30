@@ -88,6 +88,13 @@ router.get('/', auth, async (req, res) => {
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
+// La cantidad se pide en unidades o en m²: lo elige quien anota; si no lo manda, se toma la unidad del producto.
+function unidadPedido(u, producto) {
+  const x = txt(u).toLowerCase().replace('²', '2');
+  if (x === 'm2' || x === 'unidad') return x;
+  return producto && /^m2$|m²/i.test(producto.unidad || '') ? 'm2' : 'unidad';
+}
+
 // Valida y arma los datos de un pedido (alta y edición).
 async function armarDatos(db, req, b) {
   const proveedor = toObjectId(b.proveedorId) && await db.collection('proveedores').findOne({ _id: toObjectId(b.proveedorId) });
@@ -111,7 +118,7 @@ async function armarDatos(db, req, b) {
     clienteNombre: cliente ? nombreCliente(cliente) : txt(b.clienteNombre),
     proveedorId: proveedor._id, proveedorNombre: nombreProveedor(proveedor),
     productoId: producto ? producto._id : null, sku: producto ? (producto.sku || '') : '', productoNombre,
-    cantidad, unidad: producto ? (producto.unidad || 'unidad') : (txt(b.unidad) || 'unidad'),
+    cantidad, unidad: unidadPedido(b.unidad, producto),
     nota: txt(b.nota).slice(0, 500)
   };
 }
