@@ -140,6 +140,7 @@
       <div class="row" style="justify-content:space-between">
         <div class="row" style="flex:1">
           <div class="tabs" id="tabsEstado"></div>
+          <div><label>Agrupar por</label><div class="tabs" id="tabsVista"></div></div>
           <div style="flex:1;min-width:220px"><label>Buscar</label><input id="fBuscar" placeholder="Cliente, proveedor o producto…" oninput="buscarConEspera()"></div>
         </div>
         <button class="btn" onclick="abrirForm()">+ Anotar pedido</button>
@@ -202,8 +203,9 @@ function cerrarModal(){ document.getElementById('modalRoot').innerHTML = ''; }
 
 // ---------------- Lista ----------------
 const TABS = [['pendiente','Por pedir'],['pedido','Pedidos al proveedor'],['recibido','Recibidos'],['todos','Todos']];
-let estadoActual = 'pendiente', datos = [], seleccion = new Set();
+let estadoActual = 'pendiente', vista = 'proveedor', datos = [], seleccion = new Set(), gruposAct = new Map();
 function pintarTabs(){
+  document.getElementById('tabsVista').innerHTML = [['proveedor','Proveedor'],['cliente','Cliente']].map(([k,l]) => `<button data-iconizado="1" class="btn small ${k===vista?'':'secondary'}" onclick="vista='${k}';pintarTabs();pintar()">${l}</button>`).join('');
   document.getElementById('tabsEstado').innerHTML = TABS.map(([k,l]) => `<button class="btn small ${k===estadoActual?'':'secondary'}" onclick="estadoActual='${k}';pintarTabs();cargar()">${l}</button>`).join('');
 }
 let _t; function buscarConEspera(){ clearTimeout(_t); _t = setTimeout(cargar, 300); }
@@ -217,22 +219,28 @@ async function cargar(){
 function pintar(){
   const cont = document.getElementById('lista');
   if (!datos.length) { cont.innerHTML = `<div class="card muted">No hay pedidos ${estadoActual==='pendiente'?'por pedir':'en esta vista'}.</div>`; return; }
+  const porCliente = vista === 'cliente';
   const grupos = new Map();
-  datos.forEach(p => { const k = String(p.proveedorId); if (!grupos.has(k)) grupos.set(k, {nombre: p.proveedorNombre, items: []}); grupos.get(k).items.push(p); });
+  datos.forEach(p => {
+    const k = porCliente ? (p.clienteId ? String(p.clienteId) : (p.clienteNombre ? 'n:' + p.clienteNombre : 'sin')) : String(p.proveedorId);
+    const nombre = porCliente ? (p.clienteNombre || 'Sin cliente (reposición de stock)') : p.proveedorNombre;
+    if (!grupos.has(k)) grupos.set(k, {nombre, items: []}); grupos.get(k).items.push(p);
+  });
+  gruposAct = grupos;
   const verSuc = ORG === 'todas';
   cont.innerHTML = [...grupos.entries()].sort((a,b) => a[1].nombre.localeCompare(b[1].nombre,'es')).map(([pid, g]) => `
     <div class="card grupo">
       <h3><span>${escapeHtml(g.nombre)} <span class="muted">(${g.items.length} ${g.items.length===1?'producto':'productos'})</span></span>
         <span class="row" style="gap:6px">
-          <button data-iconizado="1" class="btn secondary small" onclick="copiarPedido('${pid}')">Copiar pedido</button>
-          <button class="btn secondary small" onclick="marcarGrupo('${pid}', 'pedido')">${estadoActual==='pendiente'?'Marcar todo como pedido':'Marcar todo como pedido'}</button>
+          <button data-iconizado="1" class="btn secondary small" onclick="copiarPedido('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Copiar pedido</button>
+          <button class="btn secondary small" onclick="marcarGrupo('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Marcar todo como pedido</button>
         </span></h3>
-      <table><thead><tr><th style="width:28px"></th><th>Producto</th><th>Cantidad</th><th>Cliente</th><th>Cargó</th><th>Estado</th><th></th></tr></thead><tbody>
+      <table><thead><tr><th style="width:28px"></th><th>Producto</th><th>Cantidad</th><th>${porCliente?'Proveedor':'Cliente'}</th><th>Cargó</th><th>Estado</th><th></th></tr></thead><tbody>
       ${g.items.map(p => `<tr>
         <td><input type="checkbox" style="width:auto" ${seleccion.has(String(p._id))?'checked':''} onchange="tildar('${p._id}', this.checked)"></td>
         <td><b>${escapeHtml(p.productoNombre)}</b>${p.sku?` <span class="muted">${escapeHtml(p.sku)}</span>`:''}${p.nota?`<div class="muted">${escapeHtml(p.nota)}</div>`:''}</td>
         <td>${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'}</td>
-        <td>${escapeHtml(p.clienteNombre||'—')}</td>
+        <td>${escapeHtml((porCliente ? p.proveedorNombre : p.clienteNombre) || '—')}</td>
         <td>${escapeHtml(p.creadoPorNombre||'')}<div class="muted">${fechaCorta(p.createdAt)}${verSuc&&p.sucursal?' · '+escapeHtml(p.sucursal):''}</div></td>
         <td><span class="pill ${p.estado}">${p.estado==='pedido'?'Pedido':p.estado==='pendiente'?'Por pedir':p.estado==='recibido'?'Recibido':'Cancelado'}</span></td>
         <td style="white-space:nowrap">${acciones(p)}</td></tr>`).join('')}
@@ -258,11 +266,13 @@ async function cambiar(ids, estado){
   const d = await r.json(); if (!r.ok) { alert(d.error); return; }
   cargar();
 }
-function marcarGrupo(pid){ cambiar(datos.filter(p => String(p.proveedorId) === pid && p.estado === 'pendiente').map(p => String(p._id)), 'pedido'); }
+function marcarGrupo(k){ const g = gruposAct.get(k); if (g) cambiar(g.items.filter(p => p.estado === 'pendiente').map(p => String(p._id)), 'pedido'); }
 function cancelar(id){ if (confirm('¿Cancelar este pedido?')) cambiar([id], 'cancelado'); }
-async function copiarPedido(pid){
-  const items = datos.filter(p => String(p.proveedorId) === pid);
-  const texto = 'Pedido para ' + items[0].proveedorNombre + ':\n' + items.map(p => `- ${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'} ${p.sku?p.sku+' ':''}${p.productoNombre}${p.clienteNombre?' ('+p.clienteNombre+')':''}`).join('\n');
+async function copiarPedido(k){
+  const g = gruposAct.get(k); if (!g) return;
+  const porCliente = vista === 'cliente';
+  const linea = p => `- ${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'} ${p.sku?p.sku+' ':''}${p.productoNombre}${porCliente ? ' (' + p.proveedorNombre + ')' : (p.clienteNombre ? ' (' + p.clienteNombre + ')' : '')}`;
+  const texto = (porCliente ? 'Pedidos de ' : 'Pedido para ') + g.nombre + ':\n' + g.items.map(linea).join('\n');
   try { await navigator.clipboard.writeText(texto); alert('Pedido copiado: pegalo en WhatsApp o en un mail.'); } catch(e){ prompt('Copiá el pedido:', texto); }
 }
 
