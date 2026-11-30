@@ -47,4 +47,15 @@ assert.equal(await db.collection('pedidos_proveedor').countDocuments(),antes,'to
 await db.collection('proveedores').updateOne({_id:ids.provAcme},{$set:{email:'ventas@acme.com',celular:'+54 9 236 4123456',personaContacto:'Laura'}});
 r=await api('GET',`/api/pedidos-proveedor/proveedor/${ids.provAcme}`); assert.equal(r.status,200); assert.equal(r.data.email,'ventas@acme.com'); assert.equal(r.data.nombre,'Acme SA');
 r=await api('GET','/api/pedidos-proveedor/proveedor/zz'); assert.equal(r.status,400);
+{ const ps=(await api('GET','/api/pedidos-proveedor?estado=todos')).data.filter(x=>String(x.proveedorId)===String(ids.provAcme)).map(x=>x._id);
+  const res=await fetch(h.base+'/api/pedidos-proveedor/listado-pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ps,mensaje:'Hola',conCliente:true})});
+  assert.equal(res.status,200); assert(/pdf/.test(res.headers.get('content-type'))); const buf=Buffer.from(await res.arrayBuffer()); assert.equal(buf.slice(0,4).toString(),'%PDF'); assert(buf.length>1500);
+  const mixto=(await api('GET','/api/pedidos-proveedor?estado=todos')).data.map(x=>x._id);
+  const r2=await fetch(h.base+'/api/pedidos-proveedor/listado-pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:mixto})}); assert.equal(r2.status,400,'un solo proveedor');
+  const r3=await fetch(h.base+'/api/pedidos-proveedor/listado-pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:[]})}); assert.equal(r3.status,400); }
+{ const nuevo=(await api('POST','/api/pedidos-proveedor',{proveedorId:String(ids.provAcme),productoId:String(ids.cem50),cantidad:6})).data;
+  const oc=await api('POST','/api/compras/ordenes',{proveedorId:String(ids.provAcme),items:[{productoId:String(ids.cem50),nombre:'x',cantidad:6}]}); assert.equal(oc.status,200,JSON.stringify(oc.data));
+  r=await api('POST','/api/pedidos-proveedor/estado',{ids:[nuevo._id],estado:'pedido',ordenCompraId:oc.data._id,ordenCompraNumero:oc.data.numero}); assert.equal(r.status,200);
+  let d=await db.collection('pedidos_proveedor').findOne({_id:new (require('mongodb').ObjectId)(nuevo._id)}); assert.equal(String(d.ordenCompraId),String(oc.data._id)); assert.equal(d.ordenCompraNumero,oc.data.numero);
+  r=await api('POST','/api/pedidos-proveedor/estado',{ids:[nuevo._id],estado:'pendiente'}); d=await db.collection('pedidos_proveedor').findOne({_id:d._id}); assert.equal(d.ordenCompraId,null,'deshacer suelta la orden'); }
 console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});

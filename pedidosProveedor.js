@@ -9,6 +9,8 @@
 //   canceladoEn, orgId, createdAt, updatedAt }
 // ---------------------------------------------------------------------------
 const express = require('express');
+const path = require('path');
+const PDFDocument = require('pdfkit');
 const { MongoClient, ObjectId } = require('mongodb');
 const { authUsuario, requiereModulo, resolverOrg, filtroOrg, orgDelRegistro } = require('./usuarios');
 
@@ -208,6 +210,70 @@ router.post('/lote', auth, async (req, res) => {
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
+// PDF del listado para mandarle al proveedor: { ids, mensaje, conCliente }. Los ids tienen que ser del mismo proveedor.
+const LOGO_PNG_PATH = path.join(__dirname, 'public', 'assets', 'logo-piedra-negra.png');
+router.post('/listado-pdf', auth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const oids = (Array.isArray(b.ids) ? b.ids : []).map(toObjectId).filter(Boolean).slice(0, 300);
+    if (!oids.length) throw err(400, 'No elegiste ningún producto');
+    const { items, prov } = await conReintento(async () => {
+      const db = await getDb();
+      const items = await db.collection('pedidos_proveedor').find(Object.assign({ _id: { $in: oids }, estado: { $ne: 'cancelado' } }, filtroOrg(req))).sort({ productoNombre: 1 }).toArray();
+      if (!items.length) throw err(404, 'No se encontraron los pedidos');
+      if (new Set(items.map(i => String(i.proveedorId))).size > 1) throw err(400, 'El listado tiene que ser de un solo proveedor');
+      const prov = await db.collection('proveedores').findOne({ _id: items[0].proveedorId }, { projection: { razonSocial: 1, nombreFantasia: 1, personaContacto: 1 } }) || {};
+      return { items, prov };
+    });
+    const conCliente = !!b.conCliente;
+    const pdf = new PDFDocument({ margin: 40, size: 'A4', bufferPages: true });
+    const chunks = []; pdf.on('data', c => chunks.push(c));
+    const fin = new Promise(r => pdf.on('end', r));
+    const L = 40, R = pdf.page.width - 40;
+    let logo = true; try { pdf.image(LOGO_PNG_PATH, L, 34, { height: 38 }); } catch (e) { logo = false; }
+    if (!logo) pdf.font('Helvetica-Bold').fontSize(18).fillColor('#1f2937').text('PIEDRA NEGRA', L, 42, { lineBreak: false });
+    pdf.font('Helvetica-Bold').fontSize(12).fillColor('#1f2937').text('PEDIDO A PROVEEDOR', L, 36, { width: R - L, align: 'right' });
+    pdf.font('Helvetica').fontSize(10).fillColor('#555').text(new Date().toLocaleDateString('es-AR'), L, 52, { width: R - L, align: 'right' });
+    pdf.y = 90;
+    pdf.moveTo(L, pdf.y).lineTo(R, pdf.y).strokeColor('#1f2937').lineWidth(1.2).stroke();
+    pdf.y += 12;
+    pdf.font('Helvetica-Bold').fontSize(15).fillColor('#000').text(nombreProveedor(prov) || items[0].proveedorNombre, L, pdf.y);
+    if (prov.personaContacto) pdf.font('Helvetica').fontSize(10).fillColor('#555').text('Atención: ' + prov.personaContacto);
+    const msg = txt(b.mensaje).slice(0, 1000);
+    if (msg) { pdf.moveDown(0.5); pdf.font('Helvetica').fontSize(11).fillColor('#000').text(msg, L, pdf.y, { width: R - L }); }
+    pdf.moveDown(0.8);
+    const wCant = 90, wCod = 90, wCli = conCliente ? 130 : 0, wProd = R - L - wCant - wCod - wCli;
+    const xCod = L, xProd = L + wCod, xCant = xProd + wProd, xCli = xCant + wCant;
+    const cab = () => {
+      const y = pdf.y; pdf.rect(L, y - 3, R - L, 18).fill('#f3f4f6');
+      pdf.font('Helvetica-Bold').fontSize(9).fillColor('#374151');
+      pdf.text('CÓDIGO', xCod + 4, y + 2, { width: wCod - 6, lineBreak: false }); pdf.text('PRODUCTO', xProd, y + 2, { width: wProd - 6, lineBreak: false });
+      pdf.text('CANTIDAD', xCant, y + 2, { width: wCant - 6, align: 'right', lineBreak: false }); if (conCliente) pdf.text('CLIENTE', xCli + 8, y + 2, { width: wCli - 8, lineBreak: false });
+      pdf.y = y + 20;
+    };
+    cab();
+    for (const it of items) {
+      const nombre = it.productoNombre + (it.nota ? '\n' + it.nota : '');
+      pdf.font('Helvetica').fontSize(10);
+      const alto = Math.max(pdf.heightOfString(nombre, { width: wProd - 6 }), 12) + 8;
+      if (pdf.y + alto > pdf.page.height - 60) { pdf.addPage(); pdf.y = 40; cab(); }
+      const y = pdf.y;
+      pdf.fillColor('#000').text(it.sku || '', xCod + 4, y, { width: wCod - 6, lineBreak: false });
+      pdf.text(nombre, xProd, y, { width: wProd - 6 });
+      pdf.font('Helvetica-Bold').text(`${Number(it.cantidad).toLocaleString('es-AR', { maximumFractionDigits: 2 })} ${it.unidad === 'm2' ? 'm²' : 'u.'}`, xCant, y, { width: wCant - 6, align: 'right', lineBreak: false });
+      if (conCliente) pdf.font('Helvetica').text(it.clienteNombre || '', xCli + 8, y, { width: wCli - 8, lineBreak: false });
+      pdf.moveTo(L, y + alto - 3).lineTo(R, y + alto - 3).strokeColor('#e5e7eb').lineWidth(0.7).stroke();
+      pdf.y = y + alto;
+    }
+    pdf.end(); await fin;
+    const nombreArchivo = 'pedido-' + (nombreProveedor(prov) || 'proveedor').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${nombreArchivo}"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    res.send(Buffer.concat(chunks));
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
 // Editar / cancelar: quien lo cargó o un administrador, y solo mientras no se pidió al proveedor.
 function puedeTocar(req, p) { return req.usuario.rol.protegido || String(p.creadoPorId) === String(req.usuario._id); }
 router.put('/:id', auth, async (req, res) => {
@@ -229,7 +295,7 @@ router.put('/:id', auth, async (req, res) => {
 // Cambio de estado de uno o varios: { ids: [...], estado: 'pedido' | 'recibido' | 'cancelado' | 'pendiente' (deshacer) }
 router.post('/estado', auth, async (req, res) => {
   try {
-    const { ids, estado } = req.body || {};
+    const { ids, estado, ordenCompraId, ordenCompraNumero } = req.body || {};
     if (!ESTADOS.includes(estado)) throw err(400, 'Estado inválido');
     const oids = (Array.isArray(ids) ? ids : []).map(toObjectId).filter(Boolean).slice(0, 500);
     if (!oids.length) throw err(400, 'No elegiste ningún pedido');
@@ -240,7 +306,8 @@ router.post('/estado', auth, async (req, res) => {
       if (estado === 'cancelado' && ps.some(p => !puedeTocar(req, p))) throw err(403, 'Solo puede cancelar quien lo cargó o un administrador');
       const ahora = new Date();
       const set = { estado, updatedAt: ahora };
-      if (estado === 'pedido') Object.assign(set, { pedidoEn: ahora, pedidoPorNombre: req.usuario.nombre || '' });
+      if (estado === 'pendiente') set.ordenCompraId = null, set.ordenCompraNumero = null;
+      if (estado === 'pedido') Object.assign(set, { pedidoEn: ahora, pedidoPorNombre: req.usuario.nombre || '' }, toObjectId(ordenCompraId) ? { ordenCompraId: toObjectId(ordenCompraId), ordenCompraNumero: Number(ordenCompraNumero) || null } : {});
       if (estado === 'recibido') set.recibidoEn = ahora;
       if (estado === 'cancelado') set.canceladoEn = ahora;
       const r = await col.updateMany({ _id: { $in: ps.map(p => p._id) } }, { $set: set });

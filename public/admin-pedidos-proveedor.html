@@ -179,14 +179,14 @@ function resolverOrgActiva(me){
   ORG = orgs.length === 1 ? orgs[0]._id : (def ? def._id : (orgs[0] ? orgs[0]._id : (me.puedeVerTodas ? 'todas' : '')));
   if (ORG) localStorage.setItem('obras_org_activo', ORG); else localStorage.removeItem('obras_org_activo');
 }
-let YO = {nombre:'', admin:false, id:''};
+let YO = {nombre:'', admin:false, id:'', compras:false};
 async function iniciarApp(){
   let me;
   try{
     const r = await fetch('/api/usuarios/me', {headers: headersAuth()});
     if (!r.ok) { localStorage.removeItem('obras_admin_token'); TOKEN=''; document.getElementById('loginScreen').classList.remove('hidden'); return; }
     me = await r.json();
-    YO = {nombre: (me.usuario && me.usuario.nombre) || '', admin: !!(me.rol && me.rol.protegido), id: String((me.usuario && me.usuario._id) || '')};
+    YO = {nombre: (me.usuario && me.usuario.nombre) || '', admin: !!(me.rol && me.rol.protegido), id: String((me.usuario && me.usuario._id) || ''), compras: !!(me.rol && (me.rol.protegido || (me.rol.modulos||[]).includes('compras')))};
     if (!(me.rol && (me.rol.protegido || (me.rol.modulos||[]).includes('pedidos_proveedor')))) {
       document.getElementById('loginScreen').classList.add('hidden'); document.getElementById('sinAccesoScreen').classList.remove('hidden'); return;
     }
@@ -243,7 +243,7 @@ function pintar(){
         <td>${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'}</td>
         <td>${escapeHtml((porCliente ? p.proveedorNombre : p.clienteNombre) || '—')}</td>
         <td>${escapeHtml(p.creadoPorNombre||'')}<div class="muted">${fechaCorta(p.createdAt)}${verSuc&&p.sucursal?' · '+escapeHtml(p.sucursal):''}</div></td>
-        <td><span class="pill ${p.estado}">${p.estado==='pedido'?'Pedido':p.estado==='pendiente'?'Por pedir':p.estado==='recibido'?'Recibido':'Cancelado'}</span></td>
+        <td><span class="pill ${p.estado}">${p.estado==='pedido'?'Pedido':p.estado==='pendiente'?'Por pedir':p.estado==='recibido'?'Recibido':'Cancelado'}</span>${p.ordenCompraNumero?`<div class="muted">OC Nº ${p.ordenCompraNumero}</div>`:''}</td>
         <td style="white-space:nowrap">${acciones(p)}</td></tr>`).join('')}
       </tbody></table>
     </div>`).join('') + `<div class="card row" id="barraSel" style="display:none;gap:8px;position:sticky;bottom:10px"></div>`;
@@ -292,14 +292,19 @@ async function armarListado(k){
     <div class="row" style="margin:10px 0"><label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" style="width:auto" onchange="listado.conCliente=this.checked;pintarListado()"> Incluir el nombre del cliente en cada línea</label></div>
     <div><label>Mensaje (opcional)</label><textarea id="lsMensaje" placeholder="Ej: Hola, necesitamos para esta semana. Gracias!" oninput="listado.mensaje=this.value"></textarea></div>
     <div class="row" style="margin-top:12px;gap:8px">
-      <button data-iconizado="1" class="btn" onclick="listadoImprimir()">Imprimir / guardar PDF</button>
+      <button data-iconizado="1" class="btn" onclick="listadoPdf('compartir')">Enviar PDF</button>
+      <button data-iconizado="1" class="btn secondary" onclick="listadoPdf('descargar')">Descargar PDF</button>
+      <button data-iconizado="1" class="btn secondary" onclick="listadoImprimir()">Imprimir</button>
       <button data-iconizado="1" class="btn secondary" onclick="listadoCopiar()">Copiar texto</button>
       <button data-iconizado="1" class="btn secondary" onclick="listadoWhatsApp()">WhatsApp</button>
       <button data-iconizado="1" class="btn secondary" onclick="listadoMail()">Mail${prov.email?'':' (sin mail cargado)'}</button>
     </div>
     <div class="row" style="margin-top:12px;justify-content:space-between;align-items:center">
       <span class="muted">Cuando se lo envíes, marcalo como pedido para que salga de "Por pedir".</span>
-      <button data-iconizado="1" class="btn secondary" onclick="listadoMarcarPedido()">Marcar estos como pedido</button>
+      <span class="row" style="gap:8px">
+        <button data-iconizado="1" class="btn secondary" onclick="listadoMarcarPedido()">Marcar estos como pedido</button>
+        ${YO.compras ? '<button data-iconizado="1" class="btn" onclick="listadoGenerarOrden()">Marcar como pedido y generar orden de compra</button>' : ''}
+      </span>
     </div></div></div>`;
   pintarListado();
 }
@@ -324,6 +329,25 @@ function listadoMail(){
   if (!lsValido()) return;
   location.href = 'mailto:' + encodeURIComponent(listado.prov.email || '') + '?subject=' + encodeURIComponent('Pedido Piedra Negra — ' + new Date().toLocaleDateString('es-AR')) + '&body=' + encodeURIComponent(lsTexto());
 }
+// PDF real (archivo adjuntable). 'compartir' abre el menú de compartir del celular/compu (WhatsApp, mail…) con el PDF ya adjunto;
+// si el dispositivo no lo permite, se descarga para adjuntarlo a mano.
+async function listadoPdf(modo){
+  if (!lsValido()) return;
+  let blob, nombre = 'pedido.pdf';
+  try {
+    const r = await fetch(BASE + '/listado-pdf', {method:'POST', headers: headersJson(), body: JSON.stringify({ids: lsItems().map(p => String(p._id)), mensaje: listado.mensaje, conCliente: listado.conCliente})});
+    if (!r.ok) throw new Error((await r.json()).error || 'No se pudo armar el PDF');
+    const m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || ''); if (m) nombre = m[1];
+    blob = await r.blob();
+  } catch(e){ alert(e.message); return; }
+  const archivo = new File([blob], nombre, {type: 'application/pdf'});
+  if (modo === 'compartir' && navigator.canShare && navigator.canShare({files: [archivo]})) {
+    try { await navigator.share({files: [archivo], title: 'Pedido ' + listado.prov.nombre, text: listado.mensaje || ('Pedido para ' + listado.prov.nombre)}); return; }
+    catch(e){ if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+  if (modo === 'compartir') alert('Se descargó el PDF. Adjuntalo en WhatsApp o en el mail (en el celular, "Enviar PDF" abre directo el menú de compartir).');
+}
 function listadoImprimir(){
   if (!lsValido()) return;
   const hoy = new Date().toLocaleDateString('es-AR');
@@ -337,6 +361,27 @@ function listadoImprimir(){
     <table><thead><tr><th>Código</th><th>Producto</th><th style="text-align:right">Cantidad</th>${listado.conCliente?'<th>Cliente</th>':''}</tr></thead><tbody>${filas}</tbody></table>
     <script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`);
   w.document.close();
+}
+// Crea la orden de compra (pendiente, sin mover stock ni saldos) con lo que se le pidió al proveedor y deja los pedidos marcados con su número.
+async function listadoGenerarOrden(){
+  if (!lsValido()) return;
+  const elegidos = lsItems().filter(p => p.estado === 'pendiente');
+  if (!elegidos.length) { alert('Los productos elegidos ya figuran como pedidos.'); return; }
+  if (!confirm(`Se va a crear una orden de compra para ${listado.prov.nombre} con ${elegidos.length} producto(s) y se marcan como pedidos. ¿Seguimos?`)) return;
+  const m2 = elegidos.filter(p => p.unidad === 'm2');
+  const body = {
+    proveedorId: elegidos[0].proveedorId,
+    observaciones: 'Generada desde Pedidos a proveedor.' + (m2.length ? ' Cantidades en m²: ' + m2.map(p => p.productoNombre).join(', ') + '.' : ''),
+    items: elegidos.map(p => ({productoId: p.productoId || undefined, nombre: p.productoNombre, cantidad: p.cantidad}))
+  };
+  const r = await fetch('/api/compras/ordenes', {method:'POST', headers: headersJson(), body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok) { alert('No se pudo crear la orden de compra: ' + (d.error || r.status) + '\nNo se marcó nada como pedido.'); return; }
+  const oc = d.orden || d;
+  const r2 = await fetch(BASE + '/estado', {method:'POST', headers: headersJson(), body: JSON.stringify({ids: elegidos.map(p => String(p._id)), estado: 'pedido', ordenCompraId: oc._id, ordenCompraNumero: oc.numero})});
+  if (!r2.ok) alert('La orden de compra N° ' + oc.numero + ' se creó, pero no se pudieron marcar los pedidos. Marcalos a mano.');
+  else alert('Orden de compra N° ' + oc.numero + ' creada. La ves en Compras → Órdenes de compra.');
+  cerrarModal(); cargar();
 }
 async function listadoMarcarPedido(){
   if (!lsValido()) return;
