@@ -265,6 +265,7 @@ function barra(){
 async function cambiar(ids, estado){
   const r = await fetch(BASE + '/estado', {method:'POST', headers: headersJson(), body: JSON.stringify({ids, estado})});
   const d = await r.json(); if (!r.ok) { alert(d.error); return; }
+  if (d.encontrados < d.pedidos) alert('Atención: ' + (d.pedidos - d.encontrados) + ' pedido(s) no se pudieron cambiar porque no se encontraron (¿de otra sucursal?). Siguen en su estado anterior.');
   cargar();
 }
 function marcarGrupo(k){ const g = gruposAct.get(k); if (g) cambiar(g.items.filter(p => p.estado === 'pendiente').map(p => String(p._id)), 'pedido'); }

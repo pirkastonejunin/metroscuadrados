@@ -35,6 +35,9 @@ const err = (status, message) => Object.assign(new Error(message), { status });
 const txt = (v) => (v === undefined || v === null) ? '' : String(v).trim();
 const escRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ESTADOS = ['pendiente', 'pedido', 'recibido', 'cancelado'];
+// Vista "todas las sucursales" (solo usuarios administradores): las acciones sobre pedidos que YA existen tienen que alcanzar a los de cualquier
+// sucursal, no solo a los de la sucursal con la que se opera (si no, el cambio no se aplicaba y el pedido volvía a "Por pedir").
+const filtroExistentes = (req) => req.vistaTodas ? {} : filtroOrg(req);
 const auth = [authUsuario, resolverOrg, requiereModulo('pedidos_proveedor'), orgDelRegistro('pedidos_proveedor')];
 
 function filtroBusqueda(q, campos) {
@@ -219,7 +222,7 @@ router.post('/listado-pdf', auth, async (req, res) => {
     if (!oids.length) throw err(400, 'No elegiste ningún producto');
     const { items, prov } = await conReintento(async () => {
       const db = await getDb();
-      const items = await db.collection('pedidos_proveedor').find(Object.assign({ _id: { $in: oids }, estado: { $ne: 'cancelado' } }, filtroOrg(req))).sort({ productoNombre: 1 }).toArray();
+      const items = await db.collection('pedidos_proveedor').find(Object.assign({ _id: { $in: oids }, estado: { $ne: 'cancelado' } }, filtroExistentes(req))).sort({ productoNombre: 1 }).toArray();
       if (!items.length) throw err(404, 'No se encontraron los pedidos');
       if (new Set(items.map(i => String(i.proveedorId))).size > 1) throw err(400, 'El listado tiene que ser de un solo proveedor');
       const prov = await db.collection('proveedores').findOne({ _id: items[0].proveedorId }, { projection: { razonSocial: 1, nombreFantasia: 1, personaContacto: 1 } }) || {};
@@ -280,7 +283,7 @@ router.put('/:id', auth, async (req, res) => {
   try {
     const out = await conReintento(async () => {
       const db = await getDb();
-      const p = await db.collection('pedidos_proveedor').findOne(Object.assign({ _id: toObjectId(req.params.id) }, filtroOrg(req)));
+      const p = await db.collection('pedidos_proveedor').findOne(Object.assign({ _id: toObjectId(req.params.id) }, filtroExistentes(req)));
       if (!p) throw err(404, 'Pedido no encontrado');
       if (!puedeTocar(req, p)) throw err(403, 'Solo puede editarlo quien lo cargó o un administrador');
       if (p.estado !== 'pendiente') throw err(400, 'Ya se pidió al proveedor: no se puede editar');
@@ -302,7 +305,7 @@ router.post('/estado', auth, async (req, res) => {
     const out = await conReintento(async () => {
       const db = await getDb();
       const col = db.collection('pedidos_proveedor');
-      const ps = await col.find(Object.assign({ _id: { $in: oids } }, filtroOrg(req))).toArray();
+      const ps = await col.find(Object.assign({ _id: { $in: oids } }, filtroExistentes(req))).toArray();
       if (estado === 'cancelado' && ps.some(p => !puedeTocar(req, p))) throw err(403, 'Solo puede cancelar quien lo cargó o un administrador');
       const ahora = new Date();
       const set = { estado, updatedAt: ahora };
@@ -311,7 +314,7 @@ router.post('/estado', auth, async (req, res) => {
       if (estado === 'recibido') set.recibidoEn = ahora;
       if (estado === 'cancelado') set.canceladoEn = ahora;
       const r = await col.updateMany({ _id: { $in: ps.map(p => p._id) } }, { $set: set });
-      return { ok: true, modificados: r.modifiedCount };
+      return { ok: true, modificados: r.modifiedCount, encontrados: ps.length, pedidos: oids.length };
     });
     res.json(out);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }

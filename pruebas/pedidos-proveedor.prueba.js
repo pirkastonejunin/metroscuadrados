@@ -58,4 +58,16 @@ r=await api('GET','/api/pedidos-proveedor/proveedor/zz'); assert.equal(r.status,
   r=await api('POST','/api/pedidos-proveedor/estado',{ids:[nuevo._id],estado:'pedido',ordenCompraId:oc.data._id,ordenCompraNumero:oc.data.numero}); assert.equal(r.status,200);
   let d=await db.collection('pedidos_proveedor').findOne({_id:new (require('mongodb').ObjectId)(nuevo._id)}); assert.equal(String(d.ordenCompraId),String(oc.data._id)); assert.equal(d.ordenCompraNumero,oc.data.numero);
   r=await api('POST','/api/pedidos-proveedor/estado',{ids:[nuevo._id],estado:'pendiente'}); d=await db.collection('pedidos_proveedor').findOne({_id:d._id}); assert.equal(d.ordenCompraId,null,'deshacer suelta la orden'); }
+// Vista "todas las sucursales": se opera con una sucursal, pero los pedidos de OTRA sucursal también se pueden marcar (antes quedaban sin cambiar y volvían a "Por pedir").
+{ const {ObjectId}=require('mongodb'); const otraOrg=new ObjectId();
+  const ped=await db.collection('pedidos_proveedor').insertOne({estado:'pendiente',proveedorId:ids.provAcme,proveedorNombre:'Acme SA',productoNombre:'De otra sucursal',cantidad:2,unidad:'unidad',clienteId:null,clienteNombre:'',creadoPorNombre:'X',orgId:otraOrg,createdAt:new Date(),updatedAt:new Date()});
+  const hdr={'Content-Type':'application/json','x-org-id':'todas','x-org-operar':String(ids.org)};
+  let res=await fetch(h.base+'/api/pedidos-proveedor/estado',{method:'POST',headers:hdr,body:JSON.stringify({ids:[String(ped.insertedId)],estado:'pedido'})}); let j=await res.json();
+  assert.equal(j.modificados,1,'marca pedidos de otra sucursal en la vista de todas');
+  assert.equal((await db.collection('pedidos_proveedor').findOne({_id:ped.insertedId})).estado,'pedido');
+  res=await fetch(h.base+'/api/pedidos-proveedor/listado-pdf',{method:'POST',headers:hdr,body:JSON.stringify({ids:[String(ped.insertedId)]})}); assert.equal(res.status,200,'el listado también sirve para pedidos de otra sucursal');
+  // en una sola sucursal NO se tocan los de otra
+  await db.collection('pedidos_proveedor').updateOne({_id:ped.insertedId},{$set:{estado:'pendiente'}});
+  res=await fetch(h.base+'/api/pedidos-proveedor/estado',{method:'POST',headers:{'Content-Type':'application/json','x-org-id':String(ids.org)},body:JSON.stringify({ids:[String(ped.insertedId)],estado:'pedido'})}); j=await res.json();
+  assert.equal(j.modificados,0); }
 console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});
