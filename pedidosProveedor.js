@@ -277,7 +277,7 @@ router.post('/listado-pdf', auth, async (req, res) => {
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
-// Editar / cancelar: quien lo cargó o un administrador, y solo mientras no se pidió al proveedor.
+// Editar / cancelar. Por pedir: quien lo cargó o un administrador. Ya pedido al proveedor: un administrador o quien tiene el módulo Compras (el que hace los pedidos).
 function puedeTocar(req, p) { return req.usuario.rol.protegido || String(p.creadoPorId) === String(req.usuario._id); }
 router.put('/:id', auth, async (req, res) => {
   try {
@@ -285,10 +285,27 @@ router.put('/:id', auth, async (req, res) => {
       const db = await getDb();
       const p = await db.collection('pedidos_proveedor').findOne(Object.assign({ _id: toObjectId(req.params.id) }, filtroExistentes(req)));
       if (!p) throw err(404, 'Pedido no encontrado');
-      if (!puedeTocar(req, p)) throw err(403, 'Solo puede editarlo quien lo cargó o un administrador');
-      if (p.estado !== 'pendiente') throw err(400, 'Ya se pidió al proveedor: no se puede editar');
+      if (p.estado === 'pendiente') { if (!puedeTocar(req, p)) throw err(403, 'Solo puede editarlo quien lo cargó o un administrador'); }
+      else if (p.estado === 'pedido') { if (!(req.usuario.rol.protegido || (req.usuario.rol.modulos || []).includes('compras'))) throw err(403, 'Un pedido ya hecho al proveedor lo puede modificar un administrador o quien tiene el módulo Compras'); }
+      else throw err(400, 'Un pedido recibido o cancelado no se puede editar');
       const datos = await armarDatos(db, req, req.body || {});
-      await db.collection('pedidos_proveedor').updateOne({ _id: p._id }, { $set: Object.assign(datos, { updatedAt: new Date() }) });
+      const ahora = new Date();
+      // Si ya estaba pedido, se deja constancia de qué cambió (cantidad, producto, proveedor…) para que se pueda avisar al proveedor.
+      const cambios = [];
+      if (p.estado === 'pedido') {
+        if (Number(p.cantidad) !== datos.cantidad || p.unidad !== datos.unidad) cambios.push(`cantidad ${p.cantidad} ${p.unidad} → ${datos.cantidad} ${datos.unidad}`);
+        if (String(p.productoId || '') !== String(datos.productoId || '') || p.productoNombre !== datos.productoNombre) cambios.push(`producto "${p.productoNombre}" → "${datos.productoNombre}"`);
+        if (String(p.proveedorId) !== String(datos.proveedorId)) cambios.push(`proveedor ${p.proveedorNombre} → ${datos.proveedorNombre}`);
+      }
+      const set = Object.assign(datos, { updatedAt: ahora });
+      // Fecha en que se le hizo el pedido al proveedor (se puede corregir si se hizo otro día).
+      const fp = txt((req.body || {}).fechaPedido);
+      if (fp) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(fp) || isNaN(new Date(fp + 'T12:00:00-03:00'))) throw err(400, 'La fecha del pedido no es válida');
+        if (p.estado === 'pedido') set.pedidoEn = new Date(fp + 'T12:00:00-03:00');
+      }
+      if (p.estado === 'pedido') { set.modificadoEn = ahora; set.modificadoPorNombre = req.usuario.nombre || ''; set.ultimoCambio = cambios.join('; ') || 'sin cambios de cantidad ni producto'; }
+      await db.collection('pedidos_proveedor').updateOne({ _id: p._id }, { $set: set });
       return { ok: true };
     });
     res.json(out);

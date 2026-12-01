@@ -236,14 +236,14 @@ function pintar(){
           <button data-iconizado="1" class="btn secondary small" onclick="copiarPedido('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Copiar pedido</button>
           <button class="btn secondary small" onclick="marcarGrupo('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Marcar todo como pedido</button>
         </span></h3>
-      <table><thead><tr><th style="width:28px"></th><th>Producto</th><th>Cantidad</th><th>${porCliente?'Proveedor':'Cliente'}</th><th>Cargó</th><th>Estado</th><th></th></tr></thead><tbody>
+      <table><thead><tr><th style="width:28px"></th><th>Producto</th><th>Cantidad</th><th>${porCliente?'Proveedor':'Cliente'}</th><th>Cargado por / fecha</th><th>Estado</th><th></th></tr></thead><tbody>
       ${g.items.map(p => `<tr>
         <td><input type="checkbox" style="width:auto" ${seleccion.has(String(p._id))?'checked':''} onchange="tildar('${p._id}', this.checked)"></td>
-        <td><b>${escapeHtml(p.productoNombre)}</b>${p.sku?` <span class="muted">${escapeHtml(p.sku)}</span>`:''}${p.nota?`<div class="muted">${escapeHtml(p.nota)}</div>`:''}</td>
+        <td><b>${escapeHtml(p.productoNombre)}</b>${p.sku?` <span class="muted">${escapeHtml(p.sku)}</span>`:''}${p.nota?`<div class="muted">${escapeHtml(p.nota)}</div>`:''}${p.modificadoEn?`<div class="muted" style="color:var(--warn)">Modificado ${fechaCorta(p.modificadoEn)} por ${escapeHtml(p.modificadoPorNombre||'')}: ${escapeHtml(p.ultimoCambio||'')}</div>`:''}</td>
         <td>${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'}</td>
         <td>${escapeHtml((porCliente ? p.proveedorNombre : p.clienteNombre) || '—')}</td>
         <td>${escapeHtml(p.creadoPorNombre||'')}<div class="muted">${fechaCorta(p.createdAt)}${verSuc&&p.sucursal?' · '+escapeHtml(p.sucursal):''}</div></td>
-        <td><span class="pill ${p.estado}">${p.estado==='pedido'?'Pedido':p.estado==='pendiente'?'Por pedir':p.estado==='recibido'?'Recibido':'Cancelado'}</span>${p.ordenCompraNumero?`<div class="muted">OC Nº ${p.ordenCompraNumero}</div>`:''}</td>
+        <td><span class="pill ${p.estado}">${p.estado==='pedido'?'Pedido':p.estado==='pendiente'?'Por pedir':p.estado==='recibido'?'Recibido':'Cancelado'}</span>${p.pedidoEn&&(p.estado==='pedido'||p.estado==='recibido')?`<div class="muted">Pedido el ${fechaCorta(p.pedidoEn)}</div>`:''}${p.recibidoEn&&p.estado==='recibido'?`<div class="muted">Recibido el ${fechaCorta(p.recibidoEn)}</div>`:''}${p.ordenCompraNumero?`<div class="muted">OC Nº ${p.ordenCompraNumero}</div>`:''}</td>
         <td style="white-space:nowrap">${acciones(p)}</td></tr>`).join('')}
       </tbody></table>
     </div>`).join('') + `<div class="card row" id="barraSel" style="display:none;gap:8px;position:sticky;bottom:10px"></div>`;
@@ -252,7 +252,7 @@ function pintar(){
 function acciones(p){
   const b = [];
   if (p.estado === 'pendiente') b.push(`<button class="btn small" onclick="cambiar(['${p._id}'],'pedido')">Pedido</button>`);
-  if (p.estado === 'pedido') { b.push(`<button class="btn small" onclick="cambiar(['${p._id}'],'recibido')">Recibido</button>`); b.push(`<button class="btn secondary small" onclick="cambiar(['${p._id}'],'pendiente')">Deshacer</button>`); }
+  if (p.estado === 'pedido') { b.push(`<button class="btn small" onclick="cambiar(['${p._id}'],'recibido')">Recibido</button>`); if (YO.admin || YO.compras) b.push(`<button class="btn secondary small" onclick="abrirForm('${p._id}')">Editar</button>`); b.push(`<button class="btn secondary small" onclick="cambiar(['${p._id}'],'pendiente')">Deshacer</button>`); }
   if (p.estado === 'pendiente' && (YO.admin || String(p.creadoPorId) === YO.id)) { b.push(`<button class="btn secondary small" onclick="abrirForm('${p._id}')">Editar</button>`); b.push(`<button class="btn danger small" onclick="cancelar('${p._id}')">Cancelar</button>`); }
   return b.join(' ');
 }
@@ -474,11 +474,12 @@ function abrirForm(id){
     lineas.push({n, prod: sel['lp'+n]||null, prodTxt: (p.sku?p.sku+' — ':'')+p.productoNombre, prov: sel['lv'+n], cantidad: p.cantidad, unidad: p.unidad, nota: p.nota||''});
   } else lineas.push({n, prod:null, prodTxt:'', prov:null, cantidad:'', unidad:'unidad', nota:''});
   document.getElementById('modalRoot').innerHTML = `<div class="modal-bg"><div class="modal wide">
-    <span class="close-x" onclick="cerrarModal()">✕</span><h2>${p?'Editar pedido':'Anotar pedido a proveedor'}</h2>
+    <span class="close-x" onclick="cerrarModal()">✕</span><h2>${p?(p.estado==='pedido'?'Modificar pedido ya hecho':'Editar pedido'):'Anotar pedido a proveedor'}</h2>
     <div style="display:grid;gap:12px">
       ${buscador('fpCliente','Cliente (opcional: dejalo vacío si es reposición de stock)','clientes','Buscá el cliente…', p ? p.clienteNombre : '')}
       <div id="prodsCliente"></div>
       <div id="lineas"></div>
+      ${p && p.estado==='pedido' ? `<div style="max-width:220px"><label>Fecha en que se hizo el pedido</label><input type="date" id="fpFechaPedido" value="${p.pedidoEn ? new Date(new Date(p.pedidoEn).getTime()-3*3600*1000).toISOString().slice(0,10) : ''}"></div>` : ''}
       ${p ? '' : '<div><button data-iconizado="1" type="button" class="btn secondary small" onclick="nuevaLinea()">+ Agregar otro producto</button></div>'}
       <div class="err" id="fpErr"></div>
       <div class="row" style="justify-content:flex-end"><button data-iconizado="1" class="btn secondary" onclick="cerrarModal()">Cancelar</button><button data-iconizado="1" class="btn" id="fpGuardar" onclick="guardarForm()">Guardar</button></div>
@@ -494,10 +495,11 @@ async function guardarForm(){
   const items = lineas.map(l => ({ proveedorId: l.prov ? l.prov._id : '', productoId: l.prod ? l.prod._id : '', productoNombre: l.prod ? '' : l.prodTxt.trim(), cantidad: l.cantidad, unidad: l.unidad, nota: l.nota }));
   const faltaProv = items.findIndex(i => !i.proveedorId);
   if (faltaProv >= 0) { err.textContent = `Producto ${faltaProv+1}: elegí el proveedor de la lista (tocá una opción).`; return; }
+  if (editandoId) { const pe = datos.find(x => String(x._id) === editandoId); if (pe && pe.estado === 'pedido' && !confirm('Este pedido ya se le hizo al proveedor' + (pe.ordenCompraNumero ? ' y figura en la orden de compra Nº ' + pe.ordenCompraNumero + ' (la orden NO se modifica sola)' : '') + '. ¿Guardar el cambio? Acordate de avisarle al proveedor.')) return; }
   const btn = document.getElementById('fpGuardar'); btn.disabled = true;
   try{
     const r = editandoId
-      ? await fetch(`${BASE}/${editandoId}`, {method:'PUT', headers: headersJson(), body: JSON.stringify(Object.assign({clienteId, clienteNombre}, items[0]))})
+      ? await fetch(`${BASE}/${editandoId}`, {method:'PUT', headers: headersJson(), body: JSON.stringify(Object.assign({clienteId, clienteNombre, fechaPedido: (document.getElementById('fpFechaPedido')||{}).value || ''}, items[0]))})
       : await fetch(`${BASE}/lote`, {method:'POST', headers: headersJson(), body: JSON.stringify({clienteId, clienteNombre, items})});
     const d = await r.json(); if (!r.ok) throw new Error(d.error);
     cerrarModal(); cargar();

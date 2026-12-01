@@ -22,7 +22,7 @@ r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p1._id],estado:'pedido'
 assert.equal((await api('GET','/api/pedidos-proveedor')).data.length,2,'por defecto solo pendientes');
 assert.equal((await api('GET','/api/pedidos-proveedor?estado=pedido')).data.length,1);
 assert.equal((await api('GET','/api/pedidos-proveedor?estado=todos&q=adhesivo')).data.length,1);
-r=await api('PUT',`/api/pedidos-proveedor/${p1._id}`,{proveedorId:String(ids.provAcme),productoNombre:'X',cantidad:1}); assert.equal(r.status,400,'ya pedido: no se edita');
+r=await api('PUT',`/api/pedidos-proveedor/${p1._id}`,{proveedorId:String(ids.provAcme),productoNombre:'X',cantidad:1}); assert.equal(r.status,200,'ya pedido: un administrador lo puede modificar');
 r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p1._id],estado:'recibido'}); assert.equal(r.status,200);
 r=await api('POST','/api/pedidos-proveedor/estado',{ids:[p2._id],estado:'cancelado'}); assert.equal(r.status,200);
 assert.equal((await api('GET','/api/pedidos-proveedor')).data.length,1);
@@ -70,4 +70,19 @@ r=await api('GET','/api/pedidos-proveedor/proveedor/zz'); assert.equal(r.status,
   await db.collection('pedidos_proveedor').updateOne({_id:ped.insertedId},{$set:{estado:'pendiente'}});
   res=await fetch(h.base+'/api/pedidos-proveedor/estado',{method:'POST',headers:{'Content-Type':'application/json','x-org-id':String(ids.org)},body:JSON.stringify({ids:[String(ped.insertedId)],estado:'pedido'})}); j=await res.json();
   assert.equal(j.modificados,0); }
+// modificar un pedido ya hecho: admin sí (queda constancia), vendedor sin Compras no
+global.__testUser=null;
+{ const n=(await api('POST','/api/pedidos-proveedor',{proveedorId:String(ids.provAcme),productoNombre:'Para modificar',cantidad:5})).data;
+  await api('POST','/api/pedidos-proveedor/estado',{ids:[n._id],estado:'pedido'});
+  r=await api('PUT',`/api/pedidos-proveedor/${n._id}`,{proveedorId:String(ids.provAcme),productoNombre:'Para modificar',cantidad:8}); assert.equal(r.status,200,JSON.stringify(r.data));
+  const d=await db.collection('pedidos_proveedor').findOne({productoNombre:'Para modificar'}); assert.equal(d.cantidad,8); assert.equal(d.estado,'pedido'); assert(/5 unidad → 8 unidad/.test(d.ultimoCambio)); assert(d.modificadoEn);
+  r=await api('PUT',`/api/pedidos-proveedor/${n._id}`,{proveedorId:String(ids.provAcme),productoNombre:'Para modificar',cantidad:8,fechaPedido:'2026-11-25'}); assert.equal(r.status,200); assert.equal((await db.collection('pedidos_proveedor').findOne({_id:d._id})).pedidoEn.toISOString().slice(0,10),'2026-11-25','la fecha del pedido se puede corregir');
+  r=await api('PUT',`/api/pedidos-proveedor/${n._id}`,{proveedorId:String(ids.provAcme),productoNombre:'Para modificar',cantidad:8,fechaPedido:'basura'}); assert.equal(r.status,400);
+  global.__testUser={_id:new (require('mongodb').ObjectId)(),nombre:'Vend',rol:{protegido:false,modulos:['pedidos_proveedor']},orgIds:[String(ids.org)]};
+  r=await api('PUT',`/api/pedidos-proveedor/${n._id}`,{proveedorId:String(ids.provAcme),productoNombre:'Para modificar',cantidad:9}); assert.equal(r.status,403);
+  global.__testUser={_id:new (require('mongodb').ObjectId)(),nombre:'Comp',rol:{protegido:false,modulos:['pedidos_proveedor','compras']},orgIds:[String(ids.org)]};
+  r=await api('PUT',`/api/pedidos-proveedor/${n._id}`,{proveedorId:String(ids.provAcme),productoNombre:'Para modificar',cantidad:9}); assert.equal(r.status,200,'quien tiene Compras puede');
+  global.__testUser=null;
+  await api('POST','/api/pedidos-proveedor/estado',{ids:[n._id],estado:'recibido'});
+  r=await api('PUT',`/api/pedidos-proveedor/${n._id}`,{proveedorId:String(ids.provAcme),productoNombre:'Para modificar',cantidad:1}); assert.equal(r.status,400,'recibido no se edita'); }
 console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});
