@@ -583,10 +583,13 @@ async function calcular(db, req, prov, regla, filas) {
 // Carga manual del portal (22/10/2026): si el portal bloquea al sistema (protección anti-robots), el archivo bajado a mano
 // desde el navegador se guarda acá y "Actualizar desde el portal" lo usa durante unas horas en vez de entrar al portal.
 const HORAS_CARGA_MANUAL = 6;
-async function filasDePortalProv(db, prov, regla) {
+async function filasDePortalProv(db, prov, reglaBase, req) {
+  // Cotización del dólar: sirve para convertir las filas del portal que vienen en otra moneda que la regla (ver enMonedaDeLaRegla).
+  const cot = req && req.orgId ? await db.collection('config_general').findOne({ orgId: req.orgId, clave: 'cotizacionDolar' }) : null;
+  const regla = Object.assign({}, reglaBase, { cotizacionDolar: cot ? cot.valor : null });
   const carga = await db.collection('portal_cargas_manuales').findOne({ proveedorId: prov._id });
   if (carga && prov.portal && carga.tipo === prov.portal.tipo && Date.now() - new Date(carga.createdAt).getTime() < HORAS_CARGA_MANUAL * 3600 * 1000) {
-    if (carga.tipo === 'vigorita') return portales.filasDeProductosVigorita(carga.productos, { moneda: regla && regla.moneda });
+    if (carga.tipo === 'vigorita') return portales.filasDeProductosVigorita(carga.productos, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar });
   }
   return portales.filasDePortal(prov.portal, regla);
 }
@@ -621,7 +624,7 @@ async function prepararCalculo(req) {
   if (!prov.reglaImport) throw err(400, 'Primero guardá la regla de importación de este proveedor.');
   const regla = prov.reglaImport;
   const desdePortal = !!(req.body || {}).desdePortal;
-  const filas = desdePortal ? await filasDePortalProv(db, prov, regla) : filasDeArchivo((req.body || {}).archivoBase64, regla);
+  const filas = desdePortal ? await filasDePortalProv(db, prov, regla, req) : filasDeArchivo((req.body || {}).archivoBase64, regla);
   if (!filas.length) throw err(400, desdePortal ? 'El portal no devolvió productos.' : 'No encontré filas con código en el archivo. Revisá la fila de encabezado y la columna de código.');
   const calc = await calcular(db, req, prov, regla, filas);
   return { db, prov, regla, calc };
@@ -831,7 +834,7 @@ router.post('/:id/equivalencias', authAdmin, async (req, res) => {
       if (!prov.reglaImport) throw err(400, 'Primero guardá la regla de importación de este proveedor.');
       const regla = prov.reglaImport;
       const desdePortal = !!(req.body || {}).desdePortal;
-      const filas = desdePortal ? await filasDePortalProv(db, prov, regla) : filasDeArchivo((req.body || {}).archivoBase64, regla);
+      const filas = desdePortal ? await filasDePortalProv(db, prov, regla, req) : filasDeArchivo((req.body || {}).archivoBase64, regla);
       const productos = await db.collection('productos_catalogo').find(Object.assign({ activo: { $ne: false } }, filtroOrg(req))).project({ sku: 1, nombre: 1, codigoExterno: 1, proveedorId: 1, proveedor: 1 }).toArray();
       const campo = regla.matchPor === 'sku' ? 'sku' : 'codigoExterno';
       const codigosLista = new Set(filas.map(f => codigoClave(f.codigo)));
