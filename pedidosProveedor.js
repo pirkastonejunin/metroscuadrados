@@ -205,7 +205,12 @@ router.post('/lote', auth, async (req, res) => {
         try { armados.push(await armarDatos(db, req, Object.assign({}, items[i], { clienteId: b.clienteId, clienteNombre: b.clienteNombre }))); }
         catch (e) { throw err(e.status || 400, `Producto ${i + 1}: ${e.message}`); }
       }
-      const docs = armados.map(d => Object.assign(d, { estado: 'pendiente', creadoPorId: req.usuario._id, creadoPorNombre: req.usuario.nombre || '', orgId: req.orgId, createdAt: ahora, updatedAt: ahora }));
+      // Agregar productos a un pedido que YA se le hizo al proveedor: entran directo como "pedido" (con la fecha de ese pedido). Solo administradores / Compras.
+      const yaPedido = b.estado === 'pedido';
+      if (yaPedido && !(req.usuario.rol.protegido || (req.usuario.rol.modulos || []).includes('compras'))) throw err(403, 'Agregar productos a un pedido ya hecho lo puede hacer un administrador o quien tiene el módulo Compras');
+      let pedidoEn = ahora;
+      if (yaPedido && txt(b.fechaPedido)) { const f = new Date(txt(b.fechaPedido) + 'T12:00:00-03:00'); if (!/^\d{4}-\d{2}-\d{2}$/.test(txt(b.fechaPedido)) || isNaN(f)) throw err(400, 'La fecha del pedido no es válida'); pedidoEn = f; }
+      const docs = armados.map(d => Object.assign(d, { estado: yaPedido ? 'pedido' : 'pendiente', creadoPorId: req.usuario._id, creadoPorNombre: req.usuario.nombre || '', orgId: req.orgId, createdAt: ahora, updatedAt: ahora }, yaPedido ? { pedidoEn, pedidoPorNombre: req.usuario.nombre || '', agregadoAlPedido: true } : {}));
       await db.collection('pedidos_proveedor').insertMany(docs);
       return docs;
     });

@@ -232,6 +232,7 @@ function pintar(){
     <div class="card grupo">
       <h3><span>${escapeHtml(g.nombre)} <span class="muted">(${g.items.length} ${g.items.length===1?'producto':'productos'})</span></span>
         <span class="row" style="gap:6px">
+          ${porCliente || !(YO.admin || YO.compras) || !g.items.some(p => p.estado === 'pedido') ? '' : `<button data-iconizado="1" class="btn secondary small" onclick="agregarAPedido('${escapeHtml(pid).replace(/'/g,'&#39;')}')">+ Agregar productos al pedido</button>`}
           ${porCliente ? '' : `<button data-iconizado="1" class="btn small" onclick="armarListado('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Armar listado</button>`}
           <button data-iconizado="1" class="btn secondary small" onclick="copiarPedido('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Copiar pedido</button>
           <button class="btn secondary small" onclick="marcarGrupo('${escapeHtml(pid).replace(/'/g,'&#39;')}')">Marcar todo como pedido</button>
@@ -276,6 +277,14 @@ async function copiarPedido(k){
   const linea = p => `- ${num(p.cantidad)} ${p.unidad==='m2'?'m²':'u.'} ${p.sku?p.sku+' ':''}${p.productoNombre}${porCliente ? ' (' + p.proveedorNombre + ')' : (p.clienteNombre ? ' (' + p.clienteNombre + ')' : '')}`;
   const texto = (porCliente ? 'Pedidos de ' : 'Pedido para ') + g.nombre + ':\n' + g.items.map(linea).join('\n');
   try { await navigator.clipboard.writeText(texto); alert('Pedido copiado: pegalo en WhatsApp o en un mail.'); } catch(e){ prompt('Copiá el pedido:', texto); }
+}
+
+// Agregar productos a un pedido que ya se le hizo al proveedor: entran directo como "pedido" con la fecha de ese pedido.
+function agregarAPedido(k){
+  const g = gruposAct.get(k); if (!g) return;
+  const hechos = g.items.filter(p => p.estado === 'pedido');
+  const fecha = hechos.map(p => p.pedidoEn).filter(Boolean).sort().pop() || '';
+  abrirForm(null, {proveedor: {_id: hechos[0].proveedorId, nombre: hechos[0].proveedorNombre}, fecha});
 }
 
 // ---------------- Listado para enviar al proveedor ----------------
@@ -393,7 +402,7 @@ async function listadoMarcarPedido(){
 
 // ---------------- Formulario ----------------
 // Cliente arriba (opcional) + varias líneas de producto. Al elegir cliente se ofrecen los productos de sus ventas y presupuestos.
-let sel = {}, lineas = [], sigLinea = 1, editandoId = '', prodsCliente = [];
+let sel = {}, lineas = [], sigLinea = 1, editandoId = '', prodsCliente = [], provFijo = null, fechaAgregar = '';
 function buscador(id, label, ruta, placeholder, valor){
   return `<div class="campo"><label>${label}</label><input id="${id}Txt" placeholder="${placeholder}" autocomplete="off" value="${escapeHtml(valor||'')}" oninput="buscar('${id}','${ruta}',true)" onfocus="buscar('${id}','${ruta}')" onblur="setTimeout(()=>cerrarOp('${id}'),200)"><div class="opciones hidden" id="${id}Op"></div></div>`;
 }
@@ -403,7 +412,8 @@ function buscar(id, ruta, reset){
   if (reset) sel[id] = null;
   clearTimeout(_timers[id]);
   _timers[id] = setTimeout(async () => {
-    const q = document.getElementById(id+'Txt').value.trim();
+    const campo = document.getElementById(id+'Txt'); if (!campo) return; // el formulario ya se cerró
+    const q = campo.value.trim();
     const r = await fetch(`${BASE}/${ruta}?q=${encodeURIComponent(q)}`, {headers: headersAuth()});
     const lista = r.ok ? await r.json() : [];
     const op = document.getElementById(id+'Op'); if (!op) return;
@@ -430,19 +440,20 @@ async function cargarProductosCliente(clienteId){
 function pintarProdsCliente(){
   const el = document.getElementById('prodsCliente'); if (!el) return;
   if (!sel.fpCliente) { el.innerHTML = ''; return; }
-  el.innerHTML = prodsCliente.length
-    ? `<label>Productos de ${escapeHtml(sel.fpCliente.nombre)} (tocá para agregarlos al pedido)</label><div style="max-height:170px;overflow:auto;border:1px solid var(--border);border-radius:8px">` + prodsCliente.map((x,i) => `<div style="padding:7px 10px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:8px;align-items:center"><span>${escapeHtml(x.nombre)} <span class="muted">${escapeHtml(x.sku)} · ${escapeHtml(x.origen)} · ${num(x.cantidad)} ${x.unidad==='m2'?'m²':'u.'}</span></span><button data-iconizado="1" type="button" class="btn secondary small" onclick="agregarDeCliente(${i})">+ Agregar</button></div>`).join('') + '</div>'
+  const visibles = prodsCliente.map((x,i) => ({x,i})).filter(o => !provFijo || !o.x.proveedorId || String(o.x.proveedorId) === String(provFijo._id));
+  el.innerHTML = visibles.length
+    ? `<label>Productos de ${escapeHtml(sel.fpCliente.nombre)} (tocá para agregarlos al pedido)</label><div style="max-height:170px;overflow:auto;border:1px solid var(--border);border-radius:8px">` + visibles.map(({x,i}) => `<div style="padding:7px 10px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:8px;align-items:center"><span>${escapeHtml(x.nombre)} <span class="muted">${escapeHtml(x.sku)} · ${escapeHtml(x.origen)} · ${num(x.cantidad)} ${x.unidad==='m2'?'m²':'u.'}</span></span><button data-iconizado="1" type="button" class="btn secondary small" onclick="agregarDeCliente(${i})">+ Agregar</button></div>`).join('') + '</div>'
     : `<div class="muted">Este cliente no tiene productos en ventas ni presupuestos. Agregalos a mano abajo.</div>`;
 }
 function agregarDeCliente(i){
   const x = prodsCliente[i]; sincronizar();
   if (lineas.length === 1 && !lineas[0].prod && !lineas[0].prodTxt && !lineas[0].cantidad) lineas = [];
   const n = sigLinea++;
-  lineas.push({n, prod: {_id: x.productoId, nombre: x.nombre, sku: x.sku}, prodTxt: (x.sku?x.sku+' — ':'')+x.nombre, prov: x.proveedorId ? {_id: x.proveedorId, nombre: x.proveedorNombre} : null, cantidad: x.cantidad || '', unidad: x.unidad, nota: ''});
-  sel['lp'+n] = lineas[lineas.length-1].prod; if (x.proveedorId) sel['lv'+n] = lineas[lineas.length-1].prov;
+  lineas.push({n, prod: {_id: x.productoId, nombre: x.nombre, sku: x.sku}, prodTxt: (x.sku?x.sku+' — ':'')+x.nombre, prov: provFijo || (x.proveedorId ? {_id: x.proveedorId, nombre: x.proveedorNombre} : null), cantidad: x.cantidad || '', unidad: x.unidad, nota: ''});
+  sel['lp'+n] = lineas[lineas.length-1].prod; if (lineas[lineas.length-1].prov) sel['lv'+n] = lineas[lineas.length-1].prov;
   pintarLineas();
 }
-function nuevaLinea(){ sincronizar(); const n = sigLinea++; lineas.push({n, prod:null, prodTxt:'', prov:null, cantidad:'', unidad:'unidad', nota:''}); pintarLineas(); }
+function nuevaLinea(){ sincronizar(); const n = sigLinea++; if (provFijo) sel['lv'+n] = provFijo; lineas.push({n, prod:null, prodTxt:'', prov:provFijo, cantidad:'', unidad:'unidad', nota:''}); pintarLineas(); }
 function quitarLinea(n){ sincronizar(); lineas = lineas.filter(l => l.n !== n); if (!lineas.length) nuevaLinea(); else pintarLineas(); }
 function sincronizar(){
   lineas.forEach(l => {
@@ -464,17 +475,18 @@ function pintarLineas(){
         ${editandoId ? '' : `<button data-iconizado="1" type="button" class="btn danger small" title="Quitar" onclick="quitarLinea(${l.n})">✕</button>`}</div>
     </div></div>`).join('');
 }
-function abrirForm(id){
+function abrirForm(id, opciones){
   const p = id ? datos.find(x => String(x._id) === id) : null;
+  provFijo = (opciones && opciones.proveedor) || null; fechaAgregar = (opciones && opciones.fecha) || '';
   sel = {}; prodsCliente = []; editandoId = id || ''; sigLinea = 1; lineas = [];
   const n = sigLinea++;
   if (p) {
     if (p.clienteId) sel.fpCliente = {_id: p.clienteId, nombre: p.clienteNombre};
     sel['lv'+n] = {_id: p.proveedorId, nombre: p.proveedorNombre}; if (p.productoId) sel['lp'+n] = {_id: p.productoId, nombre: p.productoNombre, sku: p.sku};
     lineas.push({n, prod: sel['lp'+n]||null, prodTxt: (p.sku?p.sku+' — ':'')+p.productoNombre, prov: sel['lv'+n], cantidad: p.cantidad, unidad: p.unidad, nota: p.nota||''});
-  } else lineas.push({n, prod:null, prodTxt:'', prov:null, cantidad:'', unidad:'unidad', nota:''});
+  } else { if (provFijo) sel['lv'+n] = provFijo; lineas.push({n, prod:null, prodTxt:'', prov:provFijo, cantidad:'', unidad:'unidad', nota:''}); }
   document.getElementById('modalRoot').innerHTML = `<div class="modal-bg"><div class="modal wide">
-    <span class="close-x" onclick="cerrarModal()">✕</span><h2>${p?(p.estado==='pedido'?'Modificar pedido ya hecho':'Editar pedido'):'Anotar pedido a proveedor'}</h2>
+    <span class="close-x" onclick="cerrarModal()">✕</span><h2>${p?(p.estado==='pedido'?'Modificar pedido ya hecho':'Editar pedido'):(provFijo?'Agregar productos al pedido de '+escapeHtml(provFijo.nombre):'Anotar pedido a proveedor')}</h2>${provFijo?'<div class="muted" style="margin-bottom:8px">Los productos que agregues entran directo como <b>pedidos</b> a este proveedor'+(fechaAgregar?', con la fecha del pedido ('+fechaCorta(fechaAgregar)+')':'')+'. Si el pedido tiene orden de compra, esa orden no se modifica sola.</div>':''}
     <div style="display:grid;gap:12px">
       ${buscador('fpCliente','Cliente (opcional: dejalo vacío si es reposición de stock)','clientes','Buscá el cliente…', p ? p.clienteNombre : '')}
       <div id="prodsCliente"></div>
@@ -500,7 +512,7 @@ async function guardarForm(){
   try{
     const r = editandoId
       ? await fetch(`${BASE}/${editandoId}`, {method:'PUT', headers: headersJson(), body: JSON.stringify(Object.assign({clienteId, clienteNombre, fechaPedido: (document.getElementById('fpFechaPedido')||{}).value || ''}, items[0]))})
-      : await fetch(`${BASE}/lote`, {method:'POST', headers: headersJson(), body: JSON.stringify({clienteId, clienteNombre, items})});
+      : await fetch(`${BASE}/lote`, {method:'POST', headers: headersJson(), body: JSON.stringify({clienteId, clienteNombre, items, estado: provFijo ? 'pedido' : undefined, fechaPedido: provFijo && fechaAgregar ? new Date(new Date(fechaAgregar).getTime()-3*3600*1000).toISOString().slice(0,10) : undefined})});
     const d = await r.json(); if (!r.ok) throw new Error(d.error);
     cerrarModal(); cargar();
   }catch(e){ err.textContent = e.message; btn.disabled = false; }

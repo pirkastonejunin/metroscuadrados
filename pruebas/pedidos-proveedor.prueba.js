@@ -85,4 +85,11 @@ global.__testUser=null;
   global.__testUser=null;
   await api('POST','/api/pedidos-proveedor/estado',{ids:[n._id],estado:'recibido'});
   r=await api('PUT',`/api/pedidos-proveedor/${n._id}`,{proveedorId:String(ids.provAcme),productoNombre:'Para modificar',cantidad:1}); assert.equal(r.status,400,'recibido no se edita'); }
+// agregar productos a un pedido ya hecho: entran como "pedido" con la fecha del pedido
+{ global.__testUser={_id:new (require('mongodb').ObjectId)(),nombre:'Vend',rol:{protegido:false,modulos:['pedidos_proveedor']},orgIds:[String(ids.org)]};
+  r=await api('POST','/api/pedidos-proveedor/lote',{estado:'pedido',items:[{proveedorId:String(ids.provAcme),productoNombre:'Agregado tarde',cantidad:2}]}); assert.equal(r.status,403,'un vendedor no agrega a un pedido ya hecho');
+  global.__testUser=null;
+  r=await api('POST','/api/pedidos-proveedor/lote',{estado:'pedido',fechaPedido:'2026-11-27',items:[{proveedorId:String(ids.provAcme),productoNombre:'Agregado tarde',cantidad:2}]}); assert.equal(r.status,200,JSON.stringify(r.data));
+  const d=await db.collection('pedidos_proveedor').findOne({productoNombre:'Agregado tarde'}); assert.equal(d.estado,'pedido'); assert.equal(d.pedidoEn.toISOString().slice(0,10),'2026-11-27'); assert.equal(d.agregadoAlPedido,true);
+  r=await api('POST','/api/pedidos-proveedor/lote',{estado:'pedido',fechaPedido:'xx',items:[{proveedorId:String(ids.provAcme),productoNombre:'Z',cantidad:2}]}); assert.equal(r.status,400); }
 console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});
