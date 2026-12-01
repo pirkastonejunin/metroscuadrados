@@ -482,7 +482,7 @@ async function calcular(db, req, prov, regla, filas) {
     if (!cands.length) {
       if (vistos.has(k)) continue;
       vistos.add(k);
-      const n = { fila: f.fila, codigo: f.codigo, nombre: f.nombre, precioLista: f.precio, moneda: regla.moneda, precios: [], porM2: !!f.porM2, bulto: f.bulto > 0 ? f.bulto : null, marca: f.marca || '' };
+      const n = { fila: f.fila, codigo: f.codigo, nombre: f.nombre, precioLista: f.precio, precioOriginal: f.precioOriginal || null, monedaOriginal: f.monedaOriginal || null, moneda: regla.moneda, precios: [], porM2: !!f.porM2, bulto: f.bulto > 0 ? f.bulto : null, marca: f.marca || '' };
       { const rr = resolverRubro(f.rubroPortal); n.rubro = rr.rubro; n.subrubro = rr.subrubro; n.rubroPortal = f.rubroPortal || ''; }
       if (f.precio != null && f.precio > 0) {
         let costo = f.precio * factorDesc * (1 + regla.recargoPct / 100);
@@ -523,7 +523,7 @@ async function calcular(db, req, prov, regla, filas) {
       if (regla.ivaIncluido) costo = costo / (1 + iva / 100);
       costo = redondear(costo, decimales);
       const costoPesos = regla.moneda === 'USD' ? costo * cotizacion : costo;
-      c.precioLista = f.precio;
+      c.precioLista = f.precio; if (f.precioOriginal) { c.precioOriginal = f.precioOriginal; c.monedaOriginal = f.monedaOriginal; }
       c.costoAnterior = p.costo != null ? p.costo : null;
       c.monedaAnterior = p.moneda || 'ARS';
       c.costoNuevo = costo;
@@ -656,7 +656,7 @@ router.post('/:id/preview', authAdmin, async (req, res) => {
     const ordenadas = calc.cambios.filter(c => c.hayCambio).sort((a, b) => (b.alerta ? 1 : 0) - (a.alerta ? 1 : 0) || Math.abs(b.variacionPct || 0) - Math.abs(a.variacionPct || 0));
     res.json({
       resumen: calc.resumen,
-      muestra: ordenadas.slice(0, 300).map(c => ({ sku: c.sku, nombre: c.nombre, fila: c.fila, precioLista: c.precioLista, costoAnterior: c.costoAnterior, monedaAnterior: c.monedaAnterior, costoNuevo: c.costoNuevo, moneda: c.moneda, variacionPct: c.variacionPct, alerta: c.alerta, precios: c.precios, stock: c.stock, bultoNuevo: c.bultoNuevo || null, bultoQuitar: c.bultoQuitar || null, piezasM2: c.piezasM2 || null })),
+      muestra: ordenadas.slice(0, 300).map(c => ({ sku: c.sku, nombre: c.nombre, fila: c.fila, precioLista: c.precioLista, precioOriginal: c.precioOriginal || null, monedaOriginal: c.monedaOriginal || null, costoAnterior: c.costoAnterior, monedaAnterior: c.monedaAnterior, costoNuevo: c.costoNuevo, moneda: c.moneda, variacionPct: c.variacionPct, alerta: c.alerta, precios: c.precios, stock: c.stock, bultoNuevo: c.bultoNuevo || null, bultoQuitar: c.bultoQuitar || null, piezasM2: c.piezasM2 || null })),
       hayMas: ordenadas.length > 300,
       sinMatch: calc.sinMatch.slice(0, 500), duplicados: calc.duplicados.slice(0, 50), sinPrecio: calc.sinPrecio.slice(0, 50),
       aCero: calc.aCero.slice(0, 100).map(a => ({ sku: a.sku, nombre: a.nombre, anterior: a.anterior }))

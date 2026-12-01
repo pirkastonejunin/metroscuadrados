@@ -113,6 +113,17 @@
       '<div class="err" id="pptErr"></div><div class="ok-msg" id="pptOk"></div>' +
       '<div class="row" style="margin-top:8px;gap:8px"><button type="button" class="btn" onclick="pimpGuardarPortal()">Guardar conexión</button>' + (p ? '<button type="button" class="btn secondary" onclick="pimpQuitarPortal()">Quitar</button>' : '') + '</div></div></details>';
   }
+  // Diagnóstico: muestra lo que el portal informa de un código (precios, moneda, unidad, descuentos) para ver por qué un precio sale distinto al publicado.
+  window.pimpVerDatosPortal = async function (codigo) {
+    try {
+      var d = await pedir('/' + estado.id + '/portal/muestra?sku=' + encodeURIComponent(codigo));
+      var p = (Array.isArray(d) ? d : [])[0];
+      if (!p) { alert('El portal no devolvió datos para el código ' + codigo + '.'); return; }
+      var v = p.valores || {};
+      var claves = Object.keys(v).filter(function (k) { return /prec|moned|cost|lista|iva|desc|dto|um$|unidad|base|sku|nombre|oferta|promo|tabla/i.test(k); });
+      alert('Datos del portal para ' + codigo + ':\n\n' + claves.map(function (k) { return k + ': ' + v[k]; }).join('\n'));
+    } catch (e) { alert('No se pudieron leer los datos del portal: ' + e.message); }
+  };
   var CODIGO_VIGORITA = "(async()=>{let t=[];for(let p=1;p<=200;p++){const r=await fetch('/wp-json/wc/store/v1/products?per_page=100&page='+p,{credentials:'include'});if(!r.ok)break;const j=await r.json();if(!Array.isArray(j)||!j.length)break;t.push(...j);if(j.length<100)break}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(t)],{type:'application/json'}));a.download='vigorita-productos.json';a.click();console.log(t.length+' productos')})()";
   window.pimpCopiarCodigo = function () {
     var t = document.getElementById('pptCodigoManual'); if (!t) return;
@@ -277,7 +288,7 @@
           return '<tr><td><input type="checkbox" class="pn-chk" data-i="' + i + '" style="width:auto"' + (ok ? '' : ' disabled') + '></td><td>' + E(n.codigo) + '</td>' +
             '<td><input class="pn-nombre" data-i="' + i + '" value="' + E(n.nombre || n.codigo) + '" style="min-width:180px"></td>' +
             '<td><input class="pn-sku" data-i="' + i + '" value="' + E(n.codigo) + '" style="width:120px">' + (n.skuOcupado ? '<div style="font-size:11px;color:var(--danger)">Ese SKU ya existe: cambialo</div>' : '') + '</td>' +
-            '<td style="text-align:right">' + (ok ? mon(n.costoNuevo, n.moneda) : '<span class="muted">sin precio</span>') + '</td>' +
+            '<td style="text-align:right">' + (ok ? mon(n.costoNuevo, n.moneda) : '<span class="muted">sin precio</span>') + (n.precioOriginal ? '<div class="muted" style="font-size:11px">el portal dice ' + num(n.precioOriginal) + ' ' + E(n.monedaOriginal) + ' (convertido)</div>' : '') + (estado.modoPortal ? '<div><a href="#" style="font-size:11px" onclick="pimpVerDatosPortal(\'' + E(n.codigo) + '\');return false">ver datos del portal</a></div>' : '') + '</td>' +
             '<td>' + (n.precios || []).map(function (p) { return '<div style="font-size:12px"><span class="muted">' + E(p.lista) + ':</span> <b>' + num(p.nuevo) + '</b></div>'; }).join('') + '</td>' +
             '<td style="text-align:right">' + (n.stock != null ? n.stock : '') + '</td></tr>';
         }).join('') + '</tbody></table></div>' + (s.sinMatch > 500 ? '<div class="muted" style="font-size:12px">Se muestran los primeros 500.</div>' : '') + '</div>' : '';
