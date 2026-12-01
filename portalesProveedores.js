@@ -95,8 +95,10 @@ async function pedirJson(url, opts, jarra, timeoutMs) {
 // Las listas de un portal pueden mezclar monedas (ej. Maxipiso: casi todo en USD y algunos productos en ARS) y la regla del proveedor tiene UNA.
 // Las filas en otra moneda se convierten con la cotización del dólar (la misma que usa el resto del sistema) en vez de quedar "sin precio".
 // Si no hay cotización cargada, la fila queda sin precio con el motivo en el nombre.
-function enMonedaDeLaRegla(f, monedaRegla, cotizacion) {
+function enMonedaDeLaRegla(f, monedaRegla, cotizacion, ignorarMoneda) {
   const m = f.moneda || monedaRegla;
+  // ignorarMoneda: el portal informa mal la moneda de algunos productos (ej. Maxipiso marca "ARS" un deck que vale USD 43): se toma siempre la de la regla.
+  if (ignorarMoneda) return Object.assign(f, { moneda: monedaRegla });
   if (m === monedaRegla || f.precio == null) return f;
   const cot = Number(cotizacion);
   if (!(cot > 0) || !['ARS', 'USD'].includes(m) || !['ARS', 'USD'].includes(monedaRegla)) return Object.assign(f, { precio: null, nombre: f.nombre + ' — en ' + m + ', la lista está configurada en ' + monedaRegla + (cot > 0 ? '' : ' y no hay cotización del dólar cargada') });
@@ -254,7 +256,7 @@ async function filasMaxipiso(cred, opciones) {
   if (sinCodigo.length) console.warn('[maxipiso] ' + sinCodigo.length + ' artículo(s) del catálogo vienen sin SKU y no se importan: ' + sinCodigo.slice(0, 5).map(f => f.nombre).join(' | '));
   const out = todas.filter(f => f.codigo).map(f => {
     // La regla del proveedor tiene UNA moneda: las filas en otra moneda no se pueden calcular y quedan "sin precio".
-    return enMonedaDeLaRegla(f, monedaRegla, opciones && opciones.cotizacion);
+    return enMonedaDeLaRegla(f, monedaRegla, opciones && opciones.cotizacion, opciones && opciones.ignorarMoneda);
   });
   out.sinCodigo = sinCodigo.length;
   return out;
@@ -423,7 +425,7 @@ async function filasVigorita(cred, opciones) {
   if (!prods.length) throw err(502, 'El catálogo de Vigorita vino vacío.');
   const monedaRegla = (opciones && opciones.moneda) || 'USD';
   return prods.map(filaDeProductoVigoritaSF).filter(f => f.codigo).map(f => {
-    return enMonedaDeLaRegla(f, monedaRegla, opciones && opciones.cotizacion);
+    return enMonedaDeLaRegla(f, monedaRegla, opciones && opciones.cotizacion, opciones && opciones.ignorarMoneda);
   });
 }
 // (22/10/2026) También sirve para un archivo bajado a mano desde el portal (carga manual, cuando el portal bloquea al sistema).
@@ -431,7 +433,7 @@ function filasDeProductosVigorita(productos, opciones) {
   if (!Array.isArray(productos) || !productos.length) throw err(502, 'El catálogo de Vigorita vino vacío.');
   const monedaRegla = (opciones && opciones.moneda) || 'USD';
   return productos.map(filaDeProductoVigorita).filter(f => f.codigo).map(f => {
-    return enMonedaDeLaRegla(f, monedaRegla, opciones && opciones.cotizacion);
+    return enMonedaDeLaRegla(f, monedaRegla, opciones && opciones.cotizacion, opciones && opciones.ignorarMoneda);
   });
 }
 
@@ -448,9 +450,9 @@ const CONECTORES = {
 async function filasDePortal(portal, regla) {
   const con = portal && CONECTORES[portal.tipo];
   if (!con) throw err(400, 'Este proveedor no tiene un portal configurado.');
-  if (portal.tipo === 'vigorita') return con.filas(portal.usuario && portal.claveCifrada ? { usuario: portal.usuario, clave: descifrar(portal.claveCifrada) } : {}, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar }); // con usuario y clave ve los precios de las listas; sin ellos, solo lo público
+  if (portal.tipo === 'vigorita') return con.filas(portal.usuario && portal.claveCifrada ? { usuario: portal.usuario, clave: descifrar(portal.claveCifrada) } : {}, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar, ignorarMoneda: !!(regla && regla.ignorarMonedaPortal) }); // con usuario y clave ve los precios de las listas; sin ellos, solo lo público
   if (!portal.usuario || !portal.claveCifrada) throw err(400, 'Faltan el usuario y la clave del portal en la ficha del proveedor.');
-  return con.filas({ usuario: portal.usuario, clave: descifrar(portal.claveCifrada), totpSecreto: portal.totpCifrado ? descifrar(portal.totpCifrado) : '' }, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar });
+  return con.filas({ usuario: portal.usuario, clave: descifrar(portal.claveCifrada), totpSecreto: portal.totpCifrado ? descifrar(portal.totpCifrado) : '' }, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar, ignorarMoneda: !!(regla && regla.ignorarMonedaPortal) });
 }
 
 async function muestraDePortal(portal, sku) {

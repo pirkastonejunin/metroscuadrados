@@ -63,6 +63,7 @@
             '<div style="flex:1;min-width:200px"><label>Descuentos en cascada (%) separados por coma</label><input id="pimpDesc" placeholder="Ej: 10, 5, 3" value="' + E((r.descuentos || []).join(', ')) + '"></div>' +
             '<div style="width:150px"><label>Recargo / flete (%)</label><input id="pimpRecargo" type="number" step="0.01" value="' + (r.recargoPct || 0) + '"></div>' +
             '<div style="flex:1;min-width:200px;padding-bottom:8px"><label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="pimpIva" style="width:auto"' + (r.ivaIncluido ? ' checked' : '') + '> Los precios de la lista ya incluyen IVA</label></div></div>' +
+            (estado.portal ? '<div style="margin:6px 0 8px"><label style="display:flex;gap:8px;align-items:flex-start;font-weight:600"><input type="checkbox" id="pimpIgnorarMoneda" style="width:auto;margin-top:3px"' + (r.ignorarMonedaPortal ? ' checked' : '') + '> <span>Todo el portal está en la moneda de arriba (ignorar la moneda que informa cada producto)<br><span class="muted" style="font-weight:400;font-size:12px">Tildalo si el portal marca en otra moneda algún producto que en realidad está en la misma que el resto (ej. un deck en USD que figura en ARS).</span></span></label></div>' : '') +
           '<div class="muted" style="font-size:12px;margin:6px 0">El costo se calcula: precio de lista → descuentos uno tras otro → más el recargo → sin IVA (si la lista lo incluye). Es el costo que queda en el producto.</div>' +
           '<label style="margin-top:10px">Precios de venta: margen sobre ese costo, por lista de precios</label><div id="pimpMargenes"></div>' +
           '<button type="button" class="btn secondary" style="margin-top:6px" onclick="pimpSumarMargen()">Sumar otra lista de precios</button>' +
@@ -242,7 +243,7 @@
       hoja: document.getElementById('pimpHoja').value, filaEncabezado: document.getElementById('pimpFila').value,
       moneda: document.getElementById('pimpMoneda').value,
       descuentos: document.getElementById('pimpDesc').value.split(/[,;\s]+/).filter(Boolean).map(function (x) { return x.replace(',', '.'); }),
-      recargoPct: document.getElementById('pimpRecargo').value, ivaIncluido: document.getElementById('pimpIva').checked,
+      recargoPct: document.getElementById('pimpRecargo').value, ivaIncluido: document.getElementById('pimpIva').checked, ignorarMonedaPortal: !!(document.getElementById('pimpIgnorarMoneda') && document.getElementById('pimpIgnorarMoneda').checked),
       margenes: leerMargenes(),
       stock: { activo: document.getElementById('pimpStockOn').checked, depositoId: document.getElementById('pimpDeposito') ? document.getElementById('pimpDeposito').value : '', ceroSiNoViene: document.getElementById('pimpCero') ? document.getElementById('pimpCero').checked : false },
       alertaPct: document.getElementById('pimpAlerta').value

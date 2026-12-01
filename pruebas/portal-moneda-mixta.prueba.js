@@ -12,4 +12,15 @@ f=enMonedaDeLaRegla({codigo:'1',nombre:'X',precio:10,moneda:null},'USD',1500); a
 f=enMonedaDeLaRegla({codigo:'1',nombre:'X',precio:30000,moneda:'ARS'},'USD',null); assert.equal(f.precio,null); assert(/no hay cotización/.test(f.nombre));
 // sin precio de origen: queda igual
 f=enMonedaDeLaRegla({codigo:'1',nombre:'X',precio:null,moneda:'ARS'},'USD',1500); assert.equal(f.precio,null);
-console.log('OK');
+// ignorarMoneda: Maxipiso marca ARS un deck que vale USD 43 → se toma tal cual en la moneda de la regla
+f=enMonedaDeLaRegla({codigo:'25549',nombre:'Deck',precio:43,moneda:'ARS'},'USD',1500,true); assert.equal(f.precio,43); assert.equal(f.moneda,'USD'); assert.equal(f.precioOriginal,undefined);
+// La opción se guarda en la regla del proveedor y vuelve al leerla.
+(async()=>{
+  const {start}=require('./harness'); const h=await start(4152); const {ids,api,db}=h;
+  const l=(await db.collection('productos_listas_precio').find({}).toArray())[0];
+  const base={matchPor:'sku',moneda:'USD',columnas:{},descuentos:[],recargoPct:0,ivaIncluido:false,margenes:l?[{listaId:String(l._id),tipo:'margen',valor:30}]:[],stock:{activo:false},ignorarMonedaPortal:true};
+  let r=await api('PUT',`/api/proveedores-import/${ids.provAcme}/regla`,base);
+  if(r.status!==200){console.log('PUT',r.status,JSON.stringify(r.data));}
+  r=await api('GET',`/api/proveedores-import/${ids.provAcme}/regla`); assert.equal(r.data.regla.ignorarMonedaPortal,true);
+  console.log('OK'); process.exit(0);
+})().catch(e=>{console.error(e);process.exit(1)});

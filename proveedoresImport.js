@@ -265,6 +265,7 @@ function limpiarRegla(b) {
     descuentos,
     recargoPct: b.recargoPct === '' || b.recargoPct == null ? 0 : porcentaje(b.recargoPct, 'El recargo'),
     ivaIncluido: !!b.ivaIncluido,
+    ignorarMonedaPortal: !!b.ignorarMonedaPortal, // portal que informa mal la moneda de algunos productos: se toma siempre la de la regla
     margenes,
     stock: { activo: !!st.activo, depositoId: oid(st.depositoId), ceroSiNoViene: !!st.ceroSiNoViene },
     alertaPct: b.alertaPct === '' || b.alertaPct == null ? 40 : porcentaje(b.alertaPct, 'El umbral de alerta')
@@ -589,7 +590,7 @@ async function filasDePortalProv(db, prov, reglaBase, req) {
   const regla = Object.assign({}, reglaBase, { cotizacionDolar: cot ? cot.valor : null });
   const carga = await db.collection('portal_cargas_manuales').findOne({ proveedorId: prov._id });
   if (carga && prov.portal && carga.tipo === prov.portal.tipo && Date.now() - new Date(carga.createdAt).getTime() < HORAS_CARGA_MANUAL * 3600 * 1000) {
-    if (carga.tipo === 'vigorita') return portales.filasDeProductosVigorita(carga.productos, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar });
+    if (carga.tipo === 'vigorita') return portales.filasDeProductosVigorita(carga.productos, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar, ignorarMoneda: !!(regla && regla.ignorarMonedaPortal) });
   }
   return portales.filasDePortal(prov.portal, regla);
 }
