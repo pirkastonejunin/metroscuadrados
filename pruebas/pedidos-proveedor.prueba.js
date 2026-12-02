@@ -99,4 +99,8 @@ global.__testUser=null;
   const oc=await api('POST','/api/compras/ordenes',{proveedorId:String(ids.provAcme),items:[{productoId:String(ids.cem50),nombre:'x',cantidad:3}]}); assert.equal(oc.status,200);
   r=await api('POST','/api/pedidos-proveedor/estado',{ids:[n._id],estado:'pedido',ordenCompraId:oc.data._id,ordenCompraNumero:oc.data.numero}); assert.equal(r.status,200);
   const d=await db.collection('pedidos_proveedor').findOne({_id:new OID(n._id)}); assert.equal(d.estado,'pedido'); assert.equal(String(d.ordenCompraId),String(oc.data._id)); assert.equal(d.pedidoEn.toISOString(),'2026-11-20T15:00:00.000Z','no pisa la fecha del pedido'); }
+// marcar como pedido SIN orden no deja un ordenCompraId inventado
+{ const n=(await api('POST','/api/pedidos-proveedor',{proveedorId:String(ids.provAcme),productoNombre:'Sin orden',cantidad:1})).data;
+  await api('POST','/api/pedidos-proveedor/estado',{ids:[n._id],estado:'pedido'});
+  const d=await db.collection('pedidos_proveedor').findOne({productoNombre:'Sin orden'}); assert(!d.ordenCompraId,'sin ordenCompraId'); }
 console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});

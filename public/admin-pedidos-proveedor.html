@@ -376,7 +376,7 @@ function listadoImprimir(){
 async function listadoGenerarOrden(){
   if (!lsValido()) return;
   // Entran los que están por pedir y también los que ya se pidieron al proveedor pero todavía no tienen orden de compra (se les conserva la fecha de pedido).
-  const elegidos = lsItems().filter(p => p.estado === 'pendiente' || (p.estado === 'pedido' && !p.ordenCompraId));
+  const elegidos = lsItems().filter(p => p.estado === 'pendiente' || (p.estado === 'pedido' && !p.ordenCompraNumero));
   if (!elegidos.length) { alert('Los productos elegidos ya tienen orden de compra (o están recibidos).'); return; }
   const yaPedidos = elegidos.filter(p => p.estado === 'pedido').length;
   if (!confirm(`Se va a crear una orden de compra para ${listado.prov.nombre} con ${elegidos.length} producto(s)` + (yaPedidos ? ` (${yaPedidos} ya estaba${yaPedidos===1?'':'n'} como pedido)` : '') + '. ¿Seguimos?')) return;

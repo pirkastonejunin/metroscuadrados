@@ -30,7 +30,8 @@ async function getDb() {
 async function conReintento(fn) {
   try { return await fn(); } catch (e) { if (!require('./reintento').reintentable(e)) throw e; mongoClient = null; return await fn(); }
 }
-const toObjectId = (id) => { try { return new ObjectId(id); } catch (e) { return null; } };
+// OJO: new ObjectId(undefined) genera un id NUEVO al azar; por eso solo se acepta un id real (24 hex u ObjectId).
+const toObjectId = (id) => { if (id instanceof ObjectId) return id; if (!/^[0-9a-f]{24}$/i.test(String(id || ''))) return null; try { return new ObjectId(String(id)); } catch (e) { return null; } };
 const err = (status, message) => Object.assign(new Error(message), { status });
 const txt = (v) => (v === undefined || v === null) ? '' : String(v).trim();
 const escRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -133,7 +134,7 @@ router.get('/', auth, async (req, res) => {
       const lista = await db.collection('pedidos_proveedor').find(match).sort({ createdAt: 1 }).limit(1000).toArray();
       const orgs = await db.collection('organizaciones').find({ _id: { $in: [...new Set(lista.map(p => String(p.orgId)))].map(toObjectId).filter(Boolean) } }, { projection: { nombre: 1 } }).toArray();
       const nombres = Object.fromEntries(orgs.map(o => [String(o._id), o.nombre]));
-      return lista.map(p => Object.assign(p, { sucursal: nombres[String(p.orgId)] || '' }));
+      return lista.map(p => Object.assign(p, { sucursal: nombres[String(p.orgId)] || '' }, p.ordenCompraNumero ? {} : { ordenCompraId: null }));
     });
     res.json(out);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
