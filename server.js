@@ -953,6 +953,7 @@ app.get('/public/bulto/:productId', async (req, res) => {
 
 const PORT = process.env.PORT || 8000;
 app.listen(PORT, () => console.log('Corriendo en puerto ' + PORT));
+setTimeout(() => { try { require('./presupuestos').ponerAlDiaEstadosVisitas().catch(e => console.log('estados visitas:', e.message)); } catch (e) { console.log('estados visitas:', e.message); } }, 20000);
 backupRouter.iniciarProgramador(); // copia diaria de la base (solo actúa si BACKUP_CLAVE y Cloudinary están configurados)
 
 // Limpieza única (8/10/2026, pedido de Mato): se sacó la tienda online y la importación de fotos

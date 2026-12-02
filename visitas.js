@@ -1481,7 +1481,8 @@ async function confirmarVisita(visitaIdStr, confirmadaPor, cotizacionesIdsSelecc
   return conReintento(() => enTransaccion(async (db) => {
     const visita = await db.collection('visitas').findOne(Object.assign({ _id: visitaId }, orgFiltro || {}));
     if (!visita) throw err(404, 'Visita no encontrada');
-    if (visita.estado === 'vendido' || visita.estado === 'instalado') throw err(400, 'Esta visita ya fue confirmada');
+    // "Vendido" puede venir solo de la aprobación del presupuesto (sin obra todavía): se puede confirmar. Confirmada = tiene obra.
+    if (visita.obraId || visita.estado === 'instalado') throw err(400, 'Esta visita ya fue confirmada');
     if (visita.estado === 'cancelada') throw err(400, 'Esta visita está cancelada');
     if (!visita.presupuesto) throw err(400, 'Todavía no se cargó el presupuesto de esta visita');
 

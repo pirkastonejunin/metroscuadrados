@@ -383,10 +383,17 @@ async function calcularComisionVisitas(db, req, emp, periodo, hasta, sueldoBase)
   let base = 0, ventas = 0, nc = 0;
   // Se traen TODAS las visitas del mes de la sucursal (también las que no cuentan) para poder mostrar el detalle y por qué no cuentan.
   const todas = await db.collection('visitas').find({ orgId, fechaHora: { $gte: d0, $lte: d1 } }).project({ estado: 1, creadaPor: 1, numero: 1, cliente: 1, fechaHora: 1, vendedorNombre: 1 }).sort({ fechaHora: 1 }).toArray();
-  const vis = todas.filter(v => ['presupuestada', 'vendido', 'instalado'].includes(v.estado));
-  const hechas = vis.length, vendidas = vis.filter(v => v.estado === 'vendido' || v.estado === 'instalado').length;
+  // El estado de la visita no se entera de lo que pasa con su presupuesto: una visita cuenta como VENDIDA si su estado es vendido/instalado
+  // o si su presupuesto (enlazado a la visita) fue aprobado o ya se convirtió en venta. Se mira el presupuesto aunque la visita siga "presupuestada".
+  const pres = todas.length ? await db.collection('presupuestos').find({ 'origenVisita.visitaId': { $in: todas.map(v => v._id) }, $or: [{ estado: 'aprobado' }, { convertidoEnVentaId: { $exists: true, $ne: null } }] }).project({ origenVisita: 1, numero: 1, convertidoEnVentaNumero: 1 }).toArray() : [];
+  const presDeVisita = new Map(pres.map(x => [String(x.origenVisita.visitaId), x]));
+  todas.forEach(v => { const pr = presDeVisita.get(String(v._id)); v.vendidaPorPresupuesto = !!pr && v.estado !== 'cancelada' && v.estado !== 'vendido' && v.estado !== 'instalado'; v.presupuestoAprobado = pr ? pr.numero : null; });
+  const esVendida = v => v.estado === 'vendido' || v.estado === 'instalado' || v.vendidaPorPresupuesto;
+  const cuentaVisita = v => ['presupuestada', 'vendido', 'instalado'].includes(v.estado) || v.vendidaPorPresupuesto;
+  const vis = todas.filter(cuentaVisita);
+  const hechas = vis.length, vendidas = vis.filter(esVendida).length;
   const porEstado = {}; todas.forEach(v => { porEstado[v.estado || 'sin estado'] = (porEstado[v.estado || 'sin estado'] || 0) + 1; });
-  const detalleVisitas = todas.map(v => ({ numero: v.numero || null, fecha: v.fechaHora, cliente: (v.cliente && (v.cliente.nombre || v.cliente.apellidoRazonSocial)) || '', estado: v.estado || '', cargadaPor: (v.creadaPor && v.creadaPor.nombre) || '', cuenta: ['presupuestada', 'vendido', 'instalado'].includes(v.estado), vendida: v.estado === 'vendido' || v.estado === 'instalado' }));
+  const detalleVisitas = todas.map(v => ({ numero: v.numero || null, fecha: v.fechaHora, cliente: (v.cliente && (v.cliente.nombre || v.cliente.apellidoRazonSocial)) || '', estado: v.estado || '', cargadaPor: (v.creadaPor && v.creadaPor.nombre) || '', cuenta: cuentaVisita(v), vendida: esVendida(v), porPresupuesto: v.vendidaPorPresupuesto ? v.presupuestoAprobado : null }));
   let detalleVentas = [];
   const propias = usr ? vis.filter(v => v.creadaPor && String(v.creadaPor.usuarioId) === String(usr._id)).length : 0;
   if (usr) {

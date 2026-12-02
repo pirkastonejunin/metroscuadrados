@@ -26,5 +26,35 @@ const assert = require('assert'); const { start } = require('./harness');
   // Vista "todas las sucursales" operando con otra sucursal: tiene que dar lo mismo (se usa la sucursal del empleado)
   const rr = await fetch(h.base + '/api/sueldos/comision?periodo=2026-11&empleadoId=' + emp.insertedId, { headers: { 'x-org-id': 'todas', 'x-org-operar': String(OTRA) } });
   const d = await rr.json(); assert.equal(rr.status, 200, JSON.stringify(d)); assert.equal(d.visitas, 6, 'vista todas: ' + JSON.stringify(d)); assert.equal(d.variable, 1500);
+  // Visita que sigue "presupuestada" pero su presupuesto fue aprobado / convertido en venta: cuenta como VENDIDA
+  const vp=vis('presupuestada','14',otro), vq=vis('presupuestada','15',otro), vr=vis('presupuestada','16',otro);
+  await db.collection('visitas').insertMany([vp,vq,vr]);
+  await db.collection('presupuestos').insertMany([
+    {_id:new ObjectId(),orgId:ORG,numero:50,estado:'aprobado',origenVisita:{visitaId:vp._id}},
+    {_id:new ObjectId(),orgId:ORG,numero:51,estado:'presupuestado',convertidoEnVentaId:new ObjectId(),origenVisita:{visitaId:vq._id}},
+    {_id:new ObjectId(),orgId:ORG,numero:52,estado:'rechazado',origenVisita:{visitaId:vr._id}}]);
+  r = await api('GET', '/api/sueldos/comision?periodo=2026-11&empleadoId=' + emp.insertedId);
+  assert.equal(r.data.visitas, 9); assert.equal(r.data.visitasVendidas, 6, 'aprobado y convertido en venta cuentan como vendidas; rechazado no: ' + JSON.stringify(r.data.visitasVendidas));
+  assert.equal(r.data.variable, 9*100 + 6*200 + 100);
+  assert.equal(r.data.detalleVisitas.find(v=>v.porPresupuesto===50).vendida,true);
+  const rr2 = await fetch(h.base + '/api/sueldos/comision?periodo=2026-11&empleadoId=' + emp.insertedId, { headers: { 'x-org-id': 'todas', 'x-org-operar': String(OTRA) } });
+  assert.equal((await rr2.json()).visitasVendidas, 6, 'vista todas');
+  // ---- el ESTADO de la visita sigue al presupuesto (cambio de estado, venta, reversa) y la puesta al día de las existentes
+  { const rp = require('../presupuestos'); const hoy = new ObjectId();
+    const vA = vis('presupuestada','20',otro), vB = vis('presupuestada','21',otro), vC = Object.assign(vis('presupuestada','22',otro), { obraId: new ObjectId() });
+    await db.collection('visitas').insertMany([vA, vB, vC]);
+    const pA = { _id: new ObjectId(), orgId: ORG, numero: 60, estado: 'presupuestado', origenVisita: { visitaId: vA._id }, items: [], total: 1 };
+    await db.collection('presupuestos').insertOne(pA);
+    let rr = await api('POST', '/api/presupuestos/' + pA._id + '/estado', { estado: 'aprobado' }); assert.equal(rr.status, 200, JSON.stringify(rr.data));
+    assert.equal((await db.collection('visitas').findOne({ _id: vA._id })).estado, 'vendido', 'aprobar el presupuesto pasa la visita a vendido');
+    rr = await api('POST', '/api/presupuestos/' + pA._id + '/estado', { estado: 'en_seguimiento' }); assert.equal(rr.status, 200, JSON.stringify(rr.data));
+    assert.equal((await db.collection('visitas').findOne({ _id: vA._id })).estado, 'presupuestada', 'si deja de estar aprobado vuelve a presupuestada');
+    // puesta al día de existentes
+    await db.collection('presupuestos').insertOne({ _id: new ObjectId(), orgId: ORG, numero: 61, estado: 'aprobado', origenVisita: { visitaId: vB._id } });
+    await db.collection('presupuestos').insertOne({ _id: new ObjectId(), orgId: ORG, numero: 62, estado: 'aprobado', origenVisita: { visitaId: vC._id } });
+    const out = await rp.ponerAlDiaEstadosVisitas(); assert.equal(out.actualizadas >= 2, true, JSON.stringify(out));
+    assert.equal((await db.collection('visitas').findOne({ _id: vB._id })).estado, 'vendido');
+    assert.equal((await rp.ponerAlDiaEstadosVisitas()).omitido, true, 'una sola vez');
+  }
   console.log('OK'); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

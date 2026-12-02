@@ -389,6 +389,24 @@ router.get('/', authAdmin, async (req, res) => {
 // ({tipo:'manual', comercial:true, items:[{tipoTrabajo,descripcion,cantidad,valor,total}], total}), así el
 // PDF, el resumen y la confirmación de la visita siguen funcionando sin cambios.
 // ---------------------------------------------------------------------------
+// El estado de la visita sigue al de su presupuesto: aprobado (o convertido en venta) => la visita pasa a "vendido"; si el presupuesto
+// deja de estar aprobado y la visita había pasado a vendido por eso (y todavía no tiene obra), vuelve a "presupuestada".
+async function sincronizarEstadoVisita(db, presupuesto) {
+  if (!presupuesto || !presupuesto.origenVisita || !presupuesto.origenVisita.visitaId) return null;
+  const visita = await db.collection('visitas').findOne({ _id: presupuesto.origenVisita.visitaId });
+  if (!visita) return null;
+  const aprobado = presupuesto.estado === 'aprobado' || !!presupuesto.convertidoEnVentaId;
+  const ahora = new Date();
+  if (aprobado && (visita.estado === 'sin_visita' || visita.estado === 'presupuestada')) {
+    await db.collection('visitas').updateOne({ _id: visita._id }, { $set: { estado: 'vendido', vendidoPorPresupuesto: true, presupuestoComercialEstado: 'aprobado', updatedAt: ahora } });
+    return 'vendido';
+  }
+  if (!aprobado && visita.vendidoPorPresupuesto && visita.estado === 'vendido' && !visita.obraId) {
+    await db.collection('visitas').updateOne({ _id: visita._id }, { $set: { estado: 'presupuestada', updatedAt: ahora }, $unset: { vendidoPorPresupuesto: '' } });
+    return 'presupuestada';
+  }
+  return null;
+}
 async function espejarEnVisita(db, presupuesto) {
   if (!presupuesto || !presupuesto.origenVisita || !presupuesto.origenVisita.visitaId) return;
   const visita = await db.collection('visitas').findOne({ _id: presupuesto.origenVisita.visitaId, orgId: presupuesto.orgId });
@@ -584,7 +602,7 @@ router.post('/', authAdmin, async (req, res) => {
       };
       const r = await db.collection('presupuestos').insertOne(presupuesto);
       presupuesto._id = r.insertedId;
-      if (origenVisita) await espejarEnVisita(db, presupuesto);
+      if (origenVisita) { await espejarEnVisita(db, presupuesto); await sincronizarEstadoVisita(db, presupuesto); }
       return presupuesto;
     }));
     res.json(resultado);
@@ -670,7 +688,7 @@ router.put('/:id', authAdmin, async (req, res) => {
       await db.collection('presupuestos').updateOne({ _id: id }, upd);
       if (desenlazar) await desenlazarVisita(db, desenlazar, id);
       const nuevo = await db.collection('presupuestos').findOne({ _id: id });
-      if (nuevo.origenVisita) await espejarEnVisita(db, nuevo);
+      if (nuevo.origenVisita) { await espejarEnVisita(db, nuevo); await sincronizarEstadoVisita(db, nuevo); }
       // Si ya se convirtió en venta, la venta también recibe los planes sugeridos para el cobro.
       if (body.planesTarjetaIds !== undefined && nuevo.convertidoEnVentaId) await db.collection('ventas').updateOne({ _id: nuevo.convertidoEnVentaId }, { $set: { planesSugeridosIds: nuevo.planesTarjetaIds || [] } });
       return nuevo;
@@ -734,6 +752,7 @@ router.post('/:id/estado', authAdmin, async (req, res) => {
       );
       if (actual.origenVisita && actual.origenVisita.visitaId) {
         await db.collection('visitas').updateOne({ _id: actual.origenVisita.visitaId }, { $set: { presupuestoComercialEstado: estado } });
+        await sincronizarEstadoVisita(db, Object.assign({}, actual, { estado }));
       }
       return db.collection('presupuestos').findOne({ _id: id });
     }));
@@ -777,6 +796,11 @@ router.post('/:id/vincular-venta', authAdmin, async (req, res) => {
       const update = { $set: set };
       if (push.seguimiento) update.$push = { seguimiento: push.seguimiento };
       await db.collection('presupuestos').updateOne({ _id: id }, update);
+      // La visita de origen se entera: su presupuesto quedó aprobado (antes quedaba con el estado viejo).
+      if (actual.origenVisita && actual.origenVisita.visitaId) {
+        await db.collection('visitas').updateOne({ _id: actual.origenVisita.visitaId }, { $set: { presupuestoComercialEstado: 'aprobado' } });
+        await sincronizarEstadoVisita(db, Object.assign({}, actual, { estado: 'aprobado', convertidoEnVentaId: ventaId }));
+      }
       // Los planes de tarjeta que se le ofrecieron al cliente quedan en la venta: al cobrar con Point / link se sugiere el que corresponda.
       if ((actual.planesTarjetaIds || []).length) await db.collection('ventas').updateOne({ _id: ventaId }, { $set: { planesSugeridosIds: actual.planesTarjetaIds } });
       return db.collection('presupuestos').findOne({ _id: id });
@@ -1033,6 +1057,19 @@ async function sincronizarVisitaCompleta(db, visita) {
   return pc;
 }
 router.sincronizarVisitaCompleta = sincronizarVisitaCompleta;
+router.sincronizarEstadoVisita = sincronizarEstadoVisita;
+// Una sola vez: pone al día el estado de las visitas ya existentes según su presupuesto (aprobado / convertido en venta => vendida).
+router.ponerAlDiaEstadosVisitas = async function () {
+  const db = await getDb();
+  const marca = await db.collection('config_general').findOne({ clave: 'estadosVisitasPorPresupuesto' });
+  if (marca) return { omitido: true };
+  const lista = await db.collection('presupuestos').find({ 'origenVisita.visitaId': { $exists: true }, $or: [{ estado: 'aprobado' }, { convertidoEnVentaId: { $exists: true, $ne: null } }] }).toArray();
+  let n = 0;
+  for (const pr of lista) { try { if (await sincronizarEstadoVisita(db, pr)) n++; } catch (e) { console.log('estados visitas:', e.message); } }
+  await db.collection('config_general').updateOne({ clave: 'estadosVisitasPorPresupuesto' }, { $set: { clave: 'estadosVisitasPorPresupuesto', hecho: new Date(), actualizadas: n } }, { upsert: true });
+  console.log('Estados de visitas puestos al día según su presupuesto:', n);
+  return { actualizadas: n };
+};
 
 // Trae al panel los presupuestos de visitas que todavía no tienen su presupuesto enlazado (los cargados antes de esta función).
 router.post('/sincronizar-visitas', authAdmin, async (req, res) => {
@@ -1057,7 +1094,11 @@ router.post('/sincronizar-visitas', authAdmin, async (req, res) => {
           }
         } catch (e) { errores.push('Visita #' + v.numero + ': ' + e.message); }
       }
-      return { revisadas: visitas.length, creados, sinItems, errores };
+      // Pone al día el estado de TODAS las visitas según su presupuesto (aprobado / convertido en venta => vendida).
+      let estadosActualizados = 0;
+      const conPres = await db.collection('presupuestos').find(Object.assign({ 'origenVisita.visitaId': { $exists: true } }, filtroOrg(req))).toArray();
+      for (const pr of conPres) { try { if (await sincronizarEstadoVisita(db, pr)) estadosActualizados++; } catch (e) { errores.push('Presupuesto #' + pr.numero + ': ' + e.message); } }
+      return { revisadas: visitas.length, creados, sinItems, estadosActualizados, errores };
     });
     res.json(resultado);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
