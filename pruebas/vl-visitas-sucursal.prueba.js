@@ -22,6 +22,7 @@ const assert = require('assert'); const { start } = require('./harness');
   assert.equal(r.data.visitas, 6, JSON.stringify(r.data)); assert.equal(r.data.visitasVendidas, 4); assert.equal(r.data.visitasPropias, 3);
   assert.equal(r.data.porVisitas, 6 * 100 + 4 * 200); assert.equal(r.data.base, 1000, 'solo sus ventas, del mes corriente'); assert.equal(r.data.porMostrador, 100);
   assert.equal(r.data.mesVentas, '2026-11'); assert.equal(r.data.variable, 1500);
+  assert.equal(r.data.detalleVisitas.length, 7, 'detalle: todas las visitas del mes de la sucursal'); assert.equal(r.data.detalleVisitas.filter(v => v.cuenta).length, 6); assert.equal(r.data.detalleVentas.length, 1); assert.equal(r.data.porEstado.cancelada, 1);
   // Vista "todas las sucursales" operando con otra sucursal: tiene que dar lo mismo (se usa la sucursal del empleado)
   const rr = await fetch(h.base + '/api/sueldos/comision?periodo=2026-11&empleadoId=' + emp.insertedId, { headers: { 'x-org-id': 'todas', 'x-org-operar': String(OTRA) } });
   const d = await rr.json(); assert.equal(rr.status, 200, JSON.stringify(d)); assert.equal(d.visitas, 6, 'vista todas: ' + JSON.stringify(d)); assert.equal(d.variable, 1500);

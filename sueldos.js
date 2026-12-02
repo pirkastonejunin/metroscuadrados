@@ -381,8 +381,13 @@ async function calcularComisionVisitas(db, req, emp, periodo, hasta, sueldoBase)
   const orgId = emp.orgId || req.orgId; // sucursal del empleado (en la vista "todas las sucursales" req.orgId puede ser otra)
   const org = orgId ? await db.collection('organizaciones').findOne({ _id: orgId }, { projection: { nombre: 1 } }) : null;
   let base = 0, ventas = 0, nc = 0;
-  const vis = await db.collection('visitas').find({ orgId, fechaHora: { $gte: d0, $lte: d1 }, estado: { $in: ['presupuestada', 'vendido', 'instalado'] } }).project({ estado: 1, creadaPor: 1 }).toArray();
+  // Se traen TODAS las visitas del mes de la sucursal (también las que no cuentan) para poder mostrar el detalle y por qué no cuentan.
+  const todas = await db.collection('visitas').find({ orgId, fechaHora: { $gte: d0, $lte: d1 } }).project({ estado: 1, creadaPor: 1, numero: 1, cliente: 1, fechaHora: 1, vendedorNombre: 1 }).sort({ fechaHora: 1 }).toArray();
+  const vis = todas.filter(v => ['presupuestada', 'vendido', 'instalado'].includes(v.estado));
   const hechas = vis.length, vendidas = vis.filter(v => v.estado === 'vendido' || v.estado === 'instalado').length;
+  const porEstado = {}; todas.forEach(v => { porEstado[v.estado || 'sin estado'] = (porEstado[v.estado || 'sin estado'] || 0) + 1; });
+  const detalleVisitas = todas.map(v => ({ numero: v.numero || null, fecha: v.fechaHora, cliente: (v.cliente && (v.cliente.nombre || v.cliente.apellidoRazonSocial)) || '', estado: v.estado || '', cargadaPor: (v.creadaPor && v.creadaPor.nombre) || '', cuenta: ['presupuestada', 'vendido', 'instalado'].includes(v.estado), vendida: v.estado === 'vendido' || v.estado === 'instalado' }));
+  let detalleVentas = [];
   const propias = usr ? vis.filter(v => v.creadaPor && String(v.creadaPor.usuarioId) === String(usr._id)).length : 0;
   if (usr) {
     const lista = await db.collection('ventas').find({
@@ -391,14 +396,15 @@ async function calcularComisionVisitas(db, req, emp, periodo, hasta, sueldoBase)
       // una venta sin vendedor anotado se le atribuye a quien la cargó.
       $or: [{ vendedor: new RegExp('^\\s*' + usr.nombre.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i') },
         { $and: [{ $or: [{ vendedor: { $exists: false } }, { vendedor: '' }, { vendedor: null }] }, { $or: [{ usuarioId: usr._id }, { usuarioId: { $exists: false }, usuarioNombre: usr.nombre }] }] }]
-    }).project({ total: 1, moneda: 1, cotizacionDolar: 1, tipoComprobante: 1 }).toArray();
+    }).project({ total: 1, moneda: 1, cotizacionDolar: 1, tipoComprobante: 1, numero: 1, fecha: 1, clienteNombre: 1, cliente: 1 }).sort({ fecha: 1 }).toArray();
     lista.forEach(v => { base += netoVenta(v); if (v.tipoComprobante === 'nota_credito') nc++; else ventas++; });
+    detalleVentas = lista.map(v => ({ numero: v.numero || null, fecha: v.fecha, tipo: v.tipoComprobante || '', cliente: v.clienteNombre || (v.cliente && v.cliente.nombre) || '', importe: r2(netoVenta(v)) }));
   }
   base = Math.max(0, r2(base));
   const porVisitas = r2(hechas * M + vendidas * 2 * M), porMostrador = r2(base * pct / 100), variable = r2(porVisitas + porMostrador);
   const basico = r2(sueldoBase || 0);
   return { vinculado: true, mesVentas: pv, mesCorriente: true, tipo: 'por_visita', vendedor: usr ? usr.nombre : '', sucursal: org ? org.nombre : '', pct, base, monto: Math.max(0, r2(variable - basico)), variable, basico, montoVisita: M,
-    visitas: hechas, visitasVendidas: vendidas, visitasPropias: propias, porVisitas, porMostrador, ventas, notasCredito: nc, avisos };
+    visitas: hechas, visitasVendidas: vendidas, visitasPropias: propias, porEstado, detalleVisitas, detalleVentas, porVisitas, porMostrador, ventas, notasCredito: nc, avisos };
 }
 router.get('/comision', authSueldosDoc, async (req, res) => {
   try {
