@@ -362,8 +362,9 @@ async function calcularComisionSucursal(db, req, emp, periodo) {
   base = Math.max(0, r2(base));
   return { vinculado: true, tipo: 'porcentaje_sucursal', mesVentas: pv, vendedor: org ? org.nombre : 'la sucursal', pct, base, monto: r2(base * pct / 100), ventas, notasCredito: nc, avisos };
 }
-// Esquema por visita (la empleada que carga las visitas):
-//   variable = visitas hechas x monto + visitas vendidas x (2 x monto) + % x ventas de mostrador que cargó
+// Esquema por visita (la VL de Pirka). Se liquida por MES CORRIENTE: las visitas y ventas de noviembre se pagan a fin de noviembre.
+//   variable = visitas de la SUCURSAL x monto + visitas vendidas de la SUCURSAL x (2 x monto) + % x ventas de mostrador propias
+// Las visitas son TODAS las de la sucursal del empleado (las haya cargado ella u otra persona); las ventas, solo las suyas.
 //   cobra el mayor entre el variable y el básico: la liquidación lleva el básico como sueldo y la
 //   comisión es solo lo que el variable pasa del básico.
 // Visita hecha = estado presupuestada, vendido o instalado (vendida = vendido o instalado), por la fecha
@@ -375,14 +376,17 @@ async function calcularComisionVisitas(db, req, emp, periodo, hasta, sueldoBase)
   const usr = emp.usuarioId ? await db.collection('usuarios').findOne({ _id: emp.usuarioId }, { projection: { nombre: 1 } }) : null;
   if (!usr) avisos.push('El usuario vinculado ya no existe o no está elegido (solapa Empleados).');
   if (!M && !pct) avisos.push('No tiene cargado el monto por visita ni el % de ventas de mostrador (solapa Empleados).');
-  const pv = mesAnterior(periodo);
+  const pv = periodo; // mes corriente
   const d0 = inicioMes(pv), d1 = hasta || finPeriodo(pv);
-  let hechas = 0, vendidas = 0, base = 0, ventas = 0, nc = 0;
+  const orgId = emp.orgId || req.orgId; // sucursal del empleado (en la vista "todas las sucursales" req.orgId puede ser otra)
+  const org = orgId ? await db.collection('organizaciones').findOne({ _id: orgId }, { projection: { nombre: 1 } }) : null;
+  let base = 0, ventas = 0, nc = 0;
+  const vis = await db.collection('visitas').find({ orgId, fechaHora: { $gte: d0, $lte: d1 }, estado: { $in: ['presupuestada', 'vendido', 'instalado'] } }).project({ estado: 1, creadaPor: 1 }).toArray();
+  const hechas = vis.length, vendidas = vis.filter(v => v.estado === 'vendido' || v.estado === 'instalado').length;
+  const propias = usr ? vis.filter(v => v.creadaPor && String(v.creadaPor.usuarioId) === String(usr._id)).length : 0;
   if (usr) {
-    const vis = await db.collection('visitas').find({ orgId: req.orgId, 'creadaPor.usuarioId': usr._id, fechaHora: { $gte: d0, $lte: d1 }, estado: { $in: ['presupuestada', 'vendido', 'instalado'] } }).project({ estado: 1 }).toArray();
-    hechas = vis.length; vendidas = vis.filter(v => v.estado === 'vendido' || v.estado === 'instalado').length;
     const lista = await db.collection('ventas').find({
-      orgId: req.orgId, estado: { $ne: 'anulada' }, fecha: { $gte: d0, $lte: d1 },
+      orgId, estado: { $ne: 'anulada' }, fecha: { $gte: d0, $lte: d1 },
       // Cuenta la venta cuyo "Vendedor" es ella. Una venta que ella carga con otro vendedor no suma;
       // una venta sin vendedor anotado se le atribuye a quien la cargó.
       $or: [{ vendedor: new RegExp('^\\s*' + usr.nombre.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i') },
@@ -393,8 +397,8 @@ async function calcularComisionVisitas(db, req, emp, periodo, hasta, sueldoBase)
   base = Math.max(0, r2(base));
   const porVisitas = r2(hechas * M + vendidas * 2 * M), porMostrador = r2(base * pct / 100), variable = r2(porVisitas + porMostrador);
   const basico = r2(sueldoBase || 0);
-  return { vinculado: true, mesVentas: mesAnterior(periodo), tipo: 'por_visita', vendedor: usr ? usr.nombre : '', pct, base, monto: Math.max(0, r2(variable - basico)), variable, basico, montoVisita: M,
-    visitas: hechas, visitasVendidas: vendidas, porVisitas, porMostrador, ventas, notasCredito: nc, avisos };
+  return { vinculado: true, mesVentas: pv, mesCorriente: true, tipo: 'por_visita', vendedor: usr ? usr.nombre : '', sucursal: org ? org.nombre : '', pct, base, monto: Math.max(0, r2(variable - basico)), variable, basico, montoVisita: M,
+    visitas: hechas, visitasVendidas: vendidas, visitasPropias: propias, porVisitas, porMostrador, ventas, notasCredito: nc, avisos };
 }
 router.get('/comision', authSueldosDoc, async (req, res) => {
   try {
