@@ -900,6 +900,31 @@ async function adjuntarPagosOrdenes(db, ordenes) {
 
 // Al convertir una orden: lo que se pagó sobre la orden y todavía no está aplicado se imputa a la compra nueva, hasta su saldo. Lo que sobre (o lo
 // que esté en otra moneda que la compra) queda como pago a cuenta de la orden, para aplicarse en la próxima factura de la misma orden.
+// Una factura cargada a mano puede asociarse a una o varias órdenes de compra, pero la información real es la de la factura: acá solo se
+// descuenta de lo pendiente de las órdenes lo que coincide por producto (lo que sobra o no está en las órdenes se ignora). `cerrar` = ids de
+// órdenes que el usuario da por cumplidas aunque no se haya facturado todo.
+async function descontarEnOrdenes(db, ordenes, items, cerrar) {
+  const restante = items.map(it => ({ clave: String(it.productoId || it.insumoId || ''), cant: Number(it.cantidad) || 0 })).filter(x => x.clave && x.cant > 0);
+  for (const o of ordenes) {
+    const nuevos = o.items.map(oi => {
+      const clave = String(oi.productoId || '');
+      if (!clave) return oi;
+      const pendiente = Math.round(((oi.cantidad || 0) - (oi.cantidadConvertida || 0)) * 1000) / 1000;
+      let aDescontar = 0;
+      for (const r of restante) {
+        if (r.clave !== clave || r.cant <= 0 || aDescontar >= pendiente) continue;
+        const t = Math.min(r.cant, pendiente - aDescontar);
+        r.cant = Math.round((r.cant - t) * 1000) / 1000; aDescontar += t;
+      }
+      return aDescontar > 0 ? Object.assign({}, oi, { cantidadConvertida: Math.round(((oi.cantidadConvertida || 0) + aDescontar) * 1000) / 1000 }) : oi;
+    });
+    const completa = nuevos.every(it => (it.cantidadConvertida || 0) >= it.cantidad - 0.0001);
+    const algo = nuevos.some(it => (it.cantidadConvertida || 0) > 0);
+    const estado = (completa || cerrar.has(String(o._id))) ? 'convertida' : (algo ? 'parcial' : 'pendiente');
+    await db.collection('ordenes_compra').updateOne({ _id: o._id }, { $set: { items: nuevos, estado, updatedAt: new Date() } });
+  }
+}
+
 async function aplicarPagosDeOrden(db, req, orden, compraId) {
   const pagos = await db.collection('compras_pagos').find({ ordenId: orden._id, anulado: { $ne: true }, montoSinAplicar: { $gt: 0.009 } }).sort({ fecha: 1, createdAt: 1 }).toArray();
   const imputados = [];
@@ -1420,6 +1445,17 @@ router.post('/', authAdmin, async (req, res) => {
       const cotizacionDolar = await resolverCotizacion(db, req, moneda, body.cotizacionDolar ? normalizarMontoNoNegativo(body.cotizacionDolar, 'La cotización del dólar') : null, true);
       const datosObra = await datosObraParaCompra(db, req, body.obraId);
       const { items, subtotal } = await normalizarItems(db, req, body.items);
+      // Órdenes de compra asociadas (opcional): manda la factura; las órdenes solo se descuentan por lo que coincide.
+      const ordenesAsoc = [];
+      const idsAsoc = [...new Set((Array.isArray(body.ordenesCompraIds) ? body.ordenesCompraIds : []).map(String))].map(toObjectId);
+      if (idsAsoc.some(x => !x)) throw err(400, 'Orden de compra inválida');
+      for (const oid of idsAsoc) {
+        const o = await db.collection('ordenes_compra').findOne(Object.assign({ _id: oid }, filtroOrg(req)));
+        if (!o) throw err(404, 'Orden de compra no encontrada');
+        if (o.estado === 'anulada') throw err(400, `La orden #${o.numero} está anulada`);
+        if (String(o.proveedorId) !== String(proveedorId)) throw err(400, `La orden #${o.numero} es de otro proveedor`);
+        ordenesAsoc.push(o);
+      }
       const fiscalItems = calcularComprobanteDesdeItems(items);
       // 5/10/2026: el total guardado incluye el IVA de los ítems (antes
       // quedaba sin IVA, distinto de lo que se ve en pantalla) y los
@@ -1477,9 +1513,19 @@ router.post('/', authAdmin, async (req, res) => {
         createdAt: ahora,
         updatedAt: ahora
       };
+      if (ordenesAsoc.length) {
+        compra.ordenCompraId = ordenesAsoc[0]._id;
+        compra.ordenCompraNumero = ordenesAsoc[0].numero;
+        compra.ordenesCompra = ordenesAsoc.map(o => ({ _id: o._id, numero: o.numero }));
+      }
 
       const r = await db.collection('compras').insertOne(compra);
       compra._id = r.insertedId;
+      if (ordenesAsoc.length) {
+        const cerrar = new Set((Array.isArray(body.cerrarOrdenesIds) ? body.cerrarOrdenesIds : []).map(String));
+        await descontarEnOrdenes(db, ordenesAsoc, items, cerrar);
+        for (const o of ordenesAsoc) await aplicarPagosDeOrden(db, req, o, compra._id);
+      }
       await registrarRetencionesSufridas(db, req, { origen: 'compra', retenciones: impuestosCbte.retenciones, fecha, moneda,
         referencia: { compraId: compra._id, compraNumero: compra.numero, proveedorId: compra.proveedorId, proveedorNombre: compra.proveedorNombre } });
 

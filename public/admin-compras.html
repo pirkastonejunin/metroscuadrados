@@ -784,6 +784,10 @@ function abrirNuevaCompraBase(){
           <div><label>Número *</label><input id="ncComprobanteNumero" placeholder="Ej: 00001234"></div>
         </div>
 
+        <div class="section-title">Órdenes de compra asociadas (opcional)</div>
+        <div class="muted" style="font-size:12px;margin-bottom:6px">La que manda es la factura: podés traer los productos de las órdenes como punto de partida y cambiarlos. Al guardar, las órdenes se descuentan solo por lo que coincide.</div>
+        <button class="btn secondary small" onclick="ncBuscarOrdenes()">🔎 Ver órdenes de compra de este proveedor</button>
+        <div id="ncOrdenesLista" style="margin-top:8px"></div>
         <div class="section-title">Productos</div>
         <div id="ncFilasItems"></div>
         <button class="btn secondary small" onclick="agregarFilaCompra()">+ Agregar producto</button>
@@ -810,6 +814,56 @@ function abrirNuevaCompraBase(){
   window._iaTotalFactura = 0;
   IA_PFX = 'nc';
   FacturaIAUI.registrar('nc', { url: BASE + '/leer-factura', headers: headersAuthJson, alResultado: aplicarFacturaLeida });
+}
+
+let ncOrdenesAbiertas = [];
+async function ncBuscarOrdenes(){
+  const box = document.getElementById('ncOrdenesLista');
+  const prov = document.getElementById('ncProveedor').value;
+  if (!prov) { box.innerHTML = '<div class="err">Primero elegí el proveedor.</div>'; return; }
+  box.innerHTML = '<div class="muted">Buscando…</div>';
+  const r = await fetch(BASE + '/ordenes?proveedorId=' + encodeURIComponent(prov), {headers: headersAuth()});
+  if (!r.ok) { box.innerHTML = '<div class="err">No se pudieron cargar las órdenes.</div>'; return; }
+  ncOrdenesAbiertas = (await r.json()).filter(o => o.estado === 'pendiente' || o.estado === 'parcial');
+  if (!ncOrdenesAbiertas.length) { box.innerHTML = '<div class="muted">Este proveedor no tiene órdenes de compra abiertas.</div>'; return; }
+  box.innerHTML = ncOrdenesAbiertas.map(o => `
+    <label style="display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border:1px solid var(--borde,#ddd);border-radius:8px;margin-bottom:4px">
+      <input type="checkbox" class="nc-orden-chk" value="${o._id}" style="margin-top:3px">
+      <span><strong>#${o.numero}</strong> · ${fechaCorta(o.fecha)} · ${money(o.subtotal)} · ${ESTADO_ORDEN_LABEL[o.estado]||o.estado}
+      <span class="muted" style="display:block;font-size:12px">${o.items.map(it => escapeHtml(it.nombre) + ' × ' + (Math.round((it.cantidad - (it.cantidadConvertida||0))*1000)/1000)).join(' · ')}</span></span>
+    </label>`).join('') + `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+      <button class="btn small" onclick="ncTraerItemsOrdenes()">Traer los productos de las órdenes marcadas</button>
+      <label style="font-size:12px"><input type="checkbox" id="ncCerrarOrdenes"> Dar por cumplidas las órdenes marcadas aunque no se facture todo</label>
+    </div>`;
+}
+function ncOrdenesMarcadas(){ return [...document.querySelectorAll('.nc-orden-chk:checked')].map(c => c.value); }
+async function ncTraerItemsOrdenes(){
+  const ids = ncOrdenesMarcadas();
+  if (!ids.length) { alert('Marcá al menos una orden.'); return; }
+  const items = [];
+  ncOrdenesAbiertas.filter(o => ids.includes(o._id)).forEach(o => o.items.forEach(it => {
+    const pend = Math.round((it.cantidad - (it.cantidadConvertida || 0)) * 1000) / 1000;
+    if (pend > 0 && it.productoId) items.push({ productoId: it.productoId, cantidad: pend, precioUnitario: it.precioUnitario });
+  }));
+  if (!items.length) { alert('Las órdenes marcadas no tienen productos de catálogo pendientes para traer.'); return; }
+  // Si la única fila es la vacía de arranque, se reemplaza.
+  const cont = document.getElementById('ncFilasItems');
+  const filas = cont.querySelectorAll('.fila-item');
+  if (filas.length === 1 && !productoIdDeFila(filas[0])) cont.innerHTML = '';
+  await asegurarProductos(items.map(i => i.productoId));
+  for (const it of items) {
+    agregarFilaCompra();
+    const f = cont.querySelector('.fila-item:last-child');
+    const producto = productosCache.find(p => String(p._id) === String(it.productoId));
+    f.querySelector('.producto-id').value = String(it.productoId);
+    f.querySelector('.producto-buscar').value = producto ? textoProducto(producto) : '';
+    actualizarIndicadorUnidad(f, producto);
+    f.querySelector('.campo-precio input').value = it.precioUnitario;
+    const cant = f.querySelector('.cant-unidad'); cant.value = it.cantidad;
+    sincronizarCantidadCompra(cant, 'unidad', productosCache, actualizarTotalesCompra);
+  }
+  actualizarTotalesCompra();
 }
 
 function actualizarCondicionPago(){
@@ -1174,6 +1228,8 @@ async function guardarNuevaCompra(){
     puntoVenta: document.getElementById('ncPuntoVenta').value.trim(),
     comprobanteNumero: document.getElementById('ncComprobanteNumero').value.trim()
   };
+  const ocs = ncOrdenesMarcadas();
+  if (ocs.length) { body.ordenesCompraIds = ocs; if (document.getElementById('ncCerrarOrdenes') && document.getElementById('ncCerrarOrdenes').checked) body.cerrarOrdenesIds = ocs; }
   Object.assign(body, ImpuestosUI.leer('impNC'));
   document.getElementById('ncErrNueva').textContent = '';
   if (!body.proveedorId) { document.getElementById('ncErrNueva').textContent = 'Elegí un proveedor'; return; }
