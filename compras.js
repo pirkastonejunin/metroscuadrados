@@ -1412,6 +1412,9 @@ router.post('/', authAdmin, async (req, res) => {
   try {
     if (!req.orgId) throw err(400, 'Elegí con qué organización estás trabajando antes de cargar una compra.');
     const body = req.body || {};
+    // Viendo "todas las sucursales" las órdenes pueden ser de cualquier sucursal: se buscan por id sin filtrar por sucursal.
+    // La compra se guarda en la sucursal con la que se opera (la de los productos y el proveedor del formulario).
+    if (req.vistaTodas) req.ordenesDeVariasSucursales = true;
     const proveedorId = toObjectId(body.proveedorId);
     if (!proveedorId) throw err(400, 'Elegí un proveedor');
     const tipoRecepcion = normalizarTexto(body.tipoRecepcion).toLowerCase();
@@ -1450,7 +1453,7 @@ router.post('/', authAdmin, async (req, res) => {
       const idsAsoc = [...new Set((Array.isArray(body.ordenesCompraIds) ? body.ordenesCompraIds : []).map(String))].map(toObjectId);
       if (idsAsoc.some(x => !x)) throw err(400, 'Orden de compra inválida');
       for (const oid of idsAsoc) {
-        const o = await db.collection('ordenes_compra').findOne(Object.assign({ _id: oid }, filtroOrg(req)));
+        const o = await db.collection('ordenes_compra').findOne(req.ordenesDeVariasSucursales ? { _id: oid } : Object.assign({ _id: oid }, filtroOrg(req)));
         if (!o) throw err(404, 'Orden de compra no encontrada');
         if (o.estado === 'anulada') throw err(400, `La orden #${o.numero} está anulada`);
         if (String(o.proveedorId) !== String(proveedorId)) throw err(400, `La orden #${o.numero} es de otro proveedor`);

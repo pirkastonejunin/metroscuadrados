@@ -53,4 +53,24 @@ rr=await api('POST','/api/compras',{proveedorId:String(ids.provAcme),tipoRecepci
 assert.equal(rr.status,400,'orden de otro proveedor');
 }
 console.log('OK-asociar');
+
+// ---- VISTA "TODAS LAS SUCURSALES": órdenes de otra sucursal (el usuario opera en ORG pero la orden es de otra)
+{
+const {ObjectId}=require('mongodb');
+const orgB=new ObjectId();
+const pB=await db.collection('proveedores').findOne({_id:new ObjectId(String(ids.provAcme))});
+const o=await nuevaOrden([{productoId:String(ids.cem50),nombre:'x',cantidad:3,precioUnitario:10}]);
+await db.collection('ordenes_compra').updateOne({_id:new ObjectId(o._id)},{$set:{orgId:orgB}});
+const o2=await nuevaOrden([{productoId:String(ids.cem50),nombre:'x',cantidad:2,precioUnitario:10}]); // esta queda en la sucursal real y se opera "desde otra"
+const hdr={'Content-Type':'application/json','x-org-id':'todas','x-org-operar':String(ids.org)};
+const post=async(u,b)=>{const r=await fetch(h.base+u,{method:'POST',headers:hdr,body:JSON.stringify(b)});return {status:r.status,data:await r.json()};};
+let rr=await post('/api/compras',{proveedorId:String(ids.provAcme),tipoRecepcion:'pendiente',moneda:'ARS',tipoComprobante:'factura_a',puntoVenta:'0001',comprobanteNumero:'950',items:[{productoId:String(ids.cem50),cantidad:3,precioUnitario:10,alicuotaIva:21}],ordenesCompraIds:[o._id]});
+console.log('todas+orden otra sucursal ->',rr.status,rr.data.error||'');
+assert.equal(rr.status,200,JSON.stringify(rr.data));
+assert.equal((await db.collection('ordenes_compra').findOne({_id:new ObjectId(o._id)})).estado,'convertida');
+hdr['x-org-operar']=String(orgB);
+rr=await post('/api/compras/ordenes/convertir-varias',{ordenIds:[o2._id],tipoRecepcion:'pendiente',moneda:'ARS',tipoComprobante:'factura_a',puntoVenta:'0001',comprobanteNumero:'951',items:[{ordenId:o2._id,ordenItemIndex:0,cantidad:2,precioUnitario:10,alicuotaIva:21}]});
+assert.equal(rr.status,200,JSON.stringify(rr.data));
+}
+console.log('OK-todas');
 console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});
