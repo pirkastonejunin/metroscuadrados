@@ -1359,6 +1359,13 @@ router.post('/ordenes/convertir-varias', authAdmin, async (req, res) => {
     const ids = [...new Set((Array.isArray(body.ordenIds) ? body.ordenIds : []).map(x => String(x)))].map(toObjectId);
     if (!ids.length || ids.some(x => !x)) throw err(400, 'Elegí las órdenes de compra a convertir');
     if (ids.length > 30) throw err(400, 'Máximo 30 órdenes por factura');
+    // Viendo "todas las sucursales" no hay :id que oriente a orgDeLaCompra: se trabaja en la sucursal de las órdenes (tienen que ser todas de la misma).
+    if (req.vistaTodas) {
+      const docs = await (await getDb()).collection('ordenes_compra').find({ _id: { $in: ids } }, { projection: { orgId: 1 } }).toArray();
+      const orgs = new Set(docs.map(d => String(d.orgId || '')));
+      if (orgs.size > 1) throw err(400, 'Las órdenes son de distintas sucursales: elegí órdenes de una sola sucursal para armar la factura.');
+      if (docs[0] && docs[0].orgId) req.orgId = docs[0].orgId;
+    }
     res.json(await convertirOrdenesEnCompra(req, ids, body));
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
