@@ -441,6 +441,9 @@ function sincronizarCantidadCompra(el, origen, productosCacheRef, actualizarTota
     const bultos = Math.max(0, Math.ceil(bultosExactos - 1e-9));
     bultoInput.value = bultos;
     unidadInput.value = redondear2(bultos * producto.unidadesPorBulto);
+    // En órdenes (convertir / recibir) no se puede pasar de lo pendiente: el redondeo a bultos enteros no debe pedir más que eso.
+    const tope = Number(fila.dataset.pendiente);
+    if (tope > 0 && Number(unidadInput.value) > tope + 0.0001) unidadInput.value = tope;
   }
   actualizarTotalesFn();
 }
