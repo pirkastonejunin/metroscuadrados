@@ -2222,7 +2222,7 @@ async function abrirRecibirOrden(id){
     const unidadLabel = producto ? (UNIDAD_LABEL_COMPRA[producto.unidad] || producto.unidad || '') : '';
     const conBulto = producto && producto.unidadesPorBulto > 0;
     return `
-    <div class="fila-item" data-orden-id="${ord._id}" data-orden-item-index="${i}" data-pendiente="${pendiente}">
+    <div class="fila-item" data-orden-item-index="${i}" data-pendiente="${pendiente}">
       <div class="campo-producto">
         <label>${escapeHtml(it.sku||'')} — ${escapeHtml(it.nombre)}</label>
         <div class="muted" style="font-size:11px">Pendiente de recibir: ${pendiente}</div>
@@ -2262,7 +2262,7 @@ async function confirmarRecibirOrden(id){
   document.querySelectorAll('#roFilasItems .fila-item').forEach(fila => {
     const idx = Number(fila.dataset.ordenItemIndex);
     const cantidad = Number(fila.querySelector('.cant-unidad').value);
-    if (cantidad > 0) items.push({ ordenId: fila.dataset.ordenId, ordenItemIndex: idx, cantidad });
+    if (cantidad > 0) items.push({ ordenItemIndex: idx, cantidad });
   });
   if (!items.length) { errEl.textContent = 'Ingresá al menos una cantidad a recibir'; return; }
   try{
@@ -2298,7 +2298,7 @@ async function abrirConvertirOrdenes(ids){
     const unidadLabel = producto ? (UNIDAD_LABEL_COMPRA[producto.unidad] || producto.unidad || '') : '';
     const conBulto = producto && producto.unidadesPorBulto > 0;
     return `
-    <div class="fila-item" data-orden-item-index="${i}" data-pendiente="${pendiente}" data-producto-id="${it.productoId||''}">
+    <div class="fila-item" data-orden-id="${ord._id}" data-orden-item-index="${i}" data-pendiente="${pendiente}" data-producto-id="${it.productoId||''}">
       <div class="campo-producto">
         <label><input type="checkbox" checked onchange="actualizarFilaConvertirOrden(this)"> ${escapeHtml(it.sku||'')} — ${escapeHtml(it.nombre)}</label>
         <div class="muted" style="font-size:11px">Pendiente: ${pendiente}${(it.cantidadRecibida || 0) > 0 ? ` — Ya recibido: ${it.cantidadRecibida} (no vuelve a ingresar stock)` : ''}</div>
@@ -2440,7 +2440,7 @@ async function confirmarConvertirOrden(id){
     const precioUnitario = Number(fila.querySelector('.campo-precio input').value);
     const alicuotaIva = Number(fila.querySelector('select.select-iva').value);
     const descuentoPorcentaje = Number(fila.querySelector('.campo-desc input').value) || 0;
-    if (cantidad > 0) items.push({ ordenItemIndex: Number(fila.dataset.ordenItemIndex), cantidad, precioUnitario, alicuotaIva, descuentoPorcentaje });
+    if (cantidad > 0) items.push({ ordenId: fila.dataset.ordenId, ordenItemIndex: Number(fila.dataset.ordenItemIndex), cantidad, precioUnitario, alicuotaIva, descuentoPorcentaje });
   });
   const tipoRecepcion = document.getElementById('coTipoRecepcion').value;
   const body = {
