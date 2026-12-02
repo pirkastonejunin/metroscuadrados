@@ -92,4 +92,11 @@ global.__testUser=null;
   r=await api('POST','/api/pedidos-proveedor/lote',{estado:'pedido',fechaPedido:'2026-11-27',items:[{proveedorId:String(ids.provAcme),productoNombre:'Agregado tarde',cantidad:2}]}); assert.equal(r.status,200,JSON.stringify(r.data));
   const d=await db.collection('pedidos_proveedor').findOne({productoNombre:'Agregado tarde'}); assert.equal(d.estado,'pedido'); assert.equal(d.pedidoEn.toISOString().slice(0,10),'2026-11-27'); assert.equal(d.agregadoAlPedido,true);
   r=await api('POST','/api/pedidos-proveedor/lote',{estado:'pedido',fechaPedido:'xx',items:[{proveedorId:String(ids.provAcme),productoNombre:'Z',cantidad:2}]}); assert.equal(r.status,400); }
+// pedido ya pasado al proveedor y DESPUÉS vinculado a una orden de compra: conserva su fecha de pedido
+{ const n=(await api('POST','/api/pedidos-proveedor',{proveedorId:String(ids.provAcme),productoId:String(ids.cem50),cantidad:3})).data;
+  await api('POST','/api/pedidos-proveedor/estado',{ids:[n._id],estado:'pedido'});
+  const OID=require('mongodb').ObjectId; await db.collection('pedidos_proveedor').updateOne({_id:new OID(n._id)},{$set:{pedidoEn:new Date('2026-11-20T15:00:00Z')}});
+  const oc=await api('POST','/api/compras/ordenes',{proveedorId:String(ids.provAcme),items:[{productoId:String(ids.cem50),nombre:'x',cantidad:3}]}); assert.equal(oc.status,200);
+  r=await api('POST','/api/pedidos-proveedor/estado',{ids:[n._id],estado:'pedido',ordenCompraId:oc.data._id,ordenCompraNumero:oc.data.numero}); assert.equal(r.status,200);
+  const d=await db.collection('pedidos_proveedor').findOne({_id:new OID(n._id)}); assert.equal(d.estado,'pedido'); assert.equal(String(d.ordenCompraId),String(oc.data._id)); assert.equal(d.pedidoEn.toISOString(),'2026-11-20T15:00:00.000Z','no pisa la fecha del pedido'); }
 console.log('OK');process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});

@@ -335,7 +335,16 @@ router.post('/estado', auth, async (req, res) => {
       if (estado === 'pedido') Object.assign(set, { pedidoEn: ahora, pedidoPorNombre: req.usuario.nombre || '' }, toObjectId(ordenCompraId) ? { ordenCompraId: toObjectId(ordenCompraId), ordenCompraNumero: Number(ordenCompraNumero) || null } : {});
       if (estado === 'recibido') set.recibidoEn = ahora;
       if (estado === 'cancelado') set.canceladoEn = ahora;
-      const r = await col.updateMany({ _id: { $in: ps.map(p => p._id) } }, { $set: set });
+      // Un pedido que YA estaba como "pedido" y ahora solo se vincula a una orden de compra conserva su fecha de pedido.
+      let r;
+      if (estado === 'pedido') {
+        const yaPedidos = ps.filter(p => p.estado === 'pedido').map(p => p._id);
+        const resto = ps.filter(p => p.estado !== 'pedido').map(p => p._id);
+        const soloOrden = { updatedAt: ahora }; if (set.ordenCompraId) { soloOrden.ordenCompraId = set.ordenCompraId; soloOrden.ordenCompraNumero = set.ordenCompraNumero; }
+        const a = yaPedidos.length ? await col.updateMany({ _id: { $in: yaPedidos } }, { $set: soloOrden }) : { modifiedCount: 0 };
+        const c = resto.length ? await col.updateMany({ _id: { $in: resto } }, { $set: set }) : { modifiedCount: 0 };
+        r = { modifiedCount: a.modifiedCount + c.modifiedCount };
+      } else r = await col.updateMany({ _id: { $in: ps.map(p => p._id) } }, { $set: set });
       return { ok: true, modificados: r.modifiedCount, encontrados: ps.length, pedidos: oids.length };
     });
     res.json(out);

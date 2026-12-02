@@ -313,7 +313,7 @@ async function armarListado(k){
       <span class="muted">Cuando se lo envíes, marcalo como pedido para que salga de "Por pedir".</span>
       <span class="row" style="gap:8px">
         <button data-iconizado="1" class="btn secondary" onclick="listadoMarcarPedido()">Marcar estos como pedido</button>
-        ${YO.compras ? '<button data-iconizado="1" class="btn" onclick="listadoGenerarOrden()">Marcar como pedido y generar orden de compra</button>' : ''}
+        ${YO.compras ? '<button data-iconizado="1" class="btn" onclick="listadoGenerarOrden()">Generar orden de compra</button>' : ''}
       </span>
     </div></div></div>`;
   pintarListado();
@@ -375,9 +375,11 @@ function listadoImprimir(){
 // Crea la orden de compra (pendiente, sin mover stock ni saldos) con lo que se le pidió al proveedor y deja los pedidos marcados con su número.
 async function listadoGenerarOrden(){
   if (!lsValido()) return;
-  const elegidos = lsItems().filter(p => p.estado === 'pendiente');
-  if (!elegidos.length) { alert('Los productos elegidos ya figuran como pedidos.'); return; }
-  if (!confirm(`Se va a crear una orden de compra para ${listado.prov.nombre} con ${elegidos.length} producto(s) y se marcan como pedidos. ¿Seguimos?`)) return;
+  // Entran los que están por pedir y también los que ya se pidieron al proveedor pero todavía no tienen orden de compra (se les conserva la fecha de pedido).
+  const elegidos = lsItems().filter(p => p.estado === 'pendiente' || (p.estado === 'pedido' && !p.ordenCompraId));
+  if (!elegidos.length) { alert('Los productos elegidos ya tienen orden de compra (o están recibidos).'); return; }
+  const yaPedidos = elegidos.filter(p => p.estado === 'pedido').length;
+  if (!confirm(`Se va a crear una orden de compra para ${listado.prov.nombre} con ${elegidos.length} producto(s)` + (yaPedidos ? ` (${yaPedidos} ya estaba${yaPedidos===1?'':'n'} como pedido)` : '') + '. ¿Seguimos?')) return;
   const m2 = elegidos.filter(p => p.unidad === 'm2');
   const body = {
     proveedorId: elegidos[0].proveedorId,
