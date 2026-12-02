@@ -1167,7 +1167,7 @@ async function convertirOrdenesEnCompra(req, ordenIds, body) {
       // Una o VARIAS órdenes del mismo proveedor se convierten en UNA sola compra (la factura del proveedor suele cubrir varias órdenes).
       const ordenes = [];
       for (const oid of ordenIds) {
-        const o = await db.collection('ordenes_compra').findOne(Object.assign({ _id: oid }, filtroOrg(req)));
+        const o = await db.collection('ordenes_compra').findOne(req.ordenesDeVariasSucursales ? { _id: oid } : Object.assign({ _id: oid }, filtroOrg(req)));
         if (!o) throw err(404, 'Orden de compra no encontrada');
         if (o.estado === 'anulada') throw err(400, `La orden #${o.numero} está anulada, no se puede convertir`);
         if (o.estado === 'convertida') throw err(400, `La orden #${o.numero} ya se convirtió por completo en una compra`);
@@ -1363,7 +1363,7 @@ router.post('/ordenes/convertir-varias', authAdmin, async (req, res) => {
     if (req.vistaTodas) {
       const docs = await (await getDb()).collection('ordenes_compra').find({ _id: { $in: ids } }, { projection: { orgId: 1 } }).toArray();
       const orgs = new Set(docs.map(d => String(d.orgId || '')));
-      if (orgs.size > 1) throw err(400, 'Las órdenes son de distintas sucursales: elegí órdenes de una sola sucursal para armar la factura.');
+      if (orgs.size > 1) req.ordenesDeVariasSucursales = true; // una misma factura puede cubrir órdenes de ambas sucursales: la compra queda en la de la primera
       if (docs[0] && docs[0].orgId) req.orgId = docs[0].orgId;
     }
     res.json(await convertirOrdenesEnCompra(req, ids, body));
