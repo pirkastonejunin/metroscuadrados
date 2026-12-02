@@ -1143,12 +1143,10 @@ router.post('/ordenes/:id/anular', authAdmin, async (req, res) => {
 // factura de verdad. Es la ÚNICA de las rutas de órdenes que mueve stock
 // (si tipoRecepcion es inmediata) o deja saldo pendiente de pago — la
 // orden en sí nunca toca ninguno de los dos.
-router.post('/ordenes/:id/convertir', authAdmin, async (req, res) => {
-  try {
+async function convertirOrdenesEnCompra(req, ordenIds, body) {
+  {
     if (!req.orgId) throw err(400, 'Elegí con qué organización estás trabajando.');
-    const id = toObjectId(req.params.id);
-    if (!id) throw err(400, 'id inválido');
-    const body = req.body || {};
+    if (!ordenIds.length) throw err(400, 'Elegí al menos una orden de compra');
     const tipoRecepcion = normalizarTexto(body.tipoRecepcion).toLowerCase();
     if (!TIPOS_RECEPCION_VALIDOS.includes(tipoRecepcion)) throw err(400, `Tipo de recepción inválido (opciones: ${TIPOS_RECEPCION_VALIDOS.join(', ')})`);
     const moneda = normalizarTexto(body.moneda).toUpperCase() || 'ARS';
@@ -1165,11 +1163,18 @@ router.post('/ordenes/:id/convertir', authAdmin, async (req, res) => {
     const impuestosCbte = normalizarImpuestosComprobante(body);
     if (!Array.isArray(body.items) || !body.items.length) throw err(400, 'Elegí al menos un ítem de la orden para convertir');
 
-    const resultado = await conReintento(() => enTransaccion(async (db) => {
-      const orden = await db.collection('ordenes_compra').findOne(Object.assign({ _id: id }, filtroOrg(req)));
-      if (!orden) throw err(404, 'Orden de compra no encontrada');
-      if (orden.estado === 'anulada') throw err(400, 'Esa orden está anulada, no se puede convertir');
-      if (orden.estado === 'convertida') throw err(400, 'Esa orden ya se convirtió por completo en una compra');
+    return await conReintento(() => enTransaccion(async (db) => {
+      // Una o VARIAS órdenes del mismo proveedor se convierten en UNA sola compra (la factura del proveedor suele cubrir varias órdenes).
+      const ordenes = [];
+      for (const oid of ordenIds) {
+        const o = await db.collection('ordenes_compra').findOne(Object.assign({ _id: oid }, filtroOrg(req)));
+        if (!o) throw err(404, 'Orden de compra no encontrada');
+        if (o.estado === 'anulada') throw err(400, `La orden #${o.numero} está anulada, no se puede convertir`);
+        if (o.estado === 'convertida') throw err(400, `La orden #${o.numero} ya se convirtió por completo en una compra`);
+        ordenes.push(o);
+      }
+      if (new Set(ordenes.map(o => String(o.proveedorId))).size > 1) throw err(400, 'Las órdenes tienen que ser del mismo proveedor para armar una sola factura.');
+      const orden = ordenes[0];
 
       const proveedor = await db.collection('proveedores').findOne(Object.assign({ _id: orden.proveedorId }, filtroOrgClientes(req)));
       if (!proveedor) throw err(400, 'El proveedor de la orden no existe (o no pertenece a esta organización)');
@@ -1188,13 +1193,16 @@ router.post('/ordenes/:id/convertir', authAdmin, async (req, res) => {
       // pendiente en la orden (permite convertir de a partes).
       const usados = new Set();
       const itemsRaw = [];
-      const cantidadesPorIndice = [];
+      const refs = []; // por cada ítem de la compra: de qué orden e índice viene y cuánto se convierte
       for (const it of body.items) {
+        const ordenDelItem = it.ordenId ? ordenes.find(o => String(o._id) === String(it.ordenId)) : (ordenes.length === 1 ? ordenes[0] : null);
+        if (!ordenDelItem) throw err(400, 'Un ítem no pertenece a ninguna de las órdenes elegidas');
         const idx = Number(it.ordenItemIndex);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= orden.items.length) throw err(400, 'Ítem de la orden inválido');
-        if (usados.has(idx)) throw err(400, 'No se puede convertir el mismo ítem de la orden dos veces en la misma compra');
-        usados.add(idx);
-        const ordenItem = orden.items[idx];
+        if (!Number.isInteger(idx) || idx < 0 || idx >= ordenDelItem.items.length) throw err(400, 'Ítem de la orden inválido');
+        const clave = String(ordenDelItem._id) + ':' + idx;
+        if (usados.has(clave)) throw err(400, 'No se puede convertir el mismo ítem de la orden dos veces en la misma compra');
+        usados.add(clave);
+        const ordenItem = ordenDelItem.items[idx];
         const pendiente = Math.round((ordenItem.cantidad - (ordenItem.cantidadConvertida || 0)) * 1000) / 1000;
         const cantidad = normalizarCantidadPositiva(it.cantidad, `La cantidad a convertir de "${ordenItem.nombre}"`);
         if (cantidad > pendiente + 0.0001) throw err(400, `No se puede convertir más de lo pendiente de "${ordenItem.nombre}" (pendiente: ${pendiente})`);
@@ -1207,7 +1215,7 @@ router.post('/ordenes/:id/convertir', authAdmin, async (req, res) => {
           alicuotaIva: it.alicuotaIva,
           descuentoPorcentaje: it.descuentoPorcentaje
         });
-        cantidadesPorIndice.push([idx, cantidad]);
+        refs.push({ orden: ordenDelItem, idx, cantidad });
       }
 
       const { items, subtotal } = await normalizarItems(db, req, itemsRaw);
@@ -1216,8 +1224,8 @@ router.post('/ordenes/:id/convertir', authAdmin, async (req, res) => {
       // había facturado) — eso NO se vuelve a ingresar acá (ver más
       // abajo, donde se calcula cantidadIngresoStock de cada ítem).
       items.forEach((item, i) => {
-        const [idx, cantidadConv] = cantidadesPorIndice[i];
-        const ordenItem = orden.items[idx];
+        const { orden: ordenDelItem, idx, cantidad: cantidadConv } = refs[i];
+        const ordenItem = ordenDelItem.items[idx];
         const recibidoSinFacturar = Math.max(0, Math.round(((ordenItem.cantidadRecibida || 0) - (ordenItem.cantidadConvertida || 0)) * 1000) / 1000);
         item.cantidadYaRecibida = Math.min(recibidoSinFacturar, cantidadConv);
       });
@@ -1274,6 +1282,7 @@ router.post('/ordenes/:id/convertir', authAdmin, async (req, res) => {
         anuladaMotivo: null,
         ordenCompraId: orden._id,
         ordenCompraNumero: orden.numero,
+        ordenesCompra: ordenes.map(o => ({ _id: o._id, numero: o.numero })),
         usuarioNombre,
         orgId: req.orgId,
         createdAt: ahora,
@@ -1305,24 +1314,26 @@ router.post('/ordenes/:id/convertir', authAdmin, async (req, res) => {
         await db.collection('compras').updateOne({ _id: compra._id }, { $set: { items: compra.items } });
       }
 
-      // Actualiza cuánto se convirtió de cada ítem de la orden, y
-      // recalcula su estado — esto NO toca stock ni saldos, solo lo que
+      // Actualiza cuánto se convirtió de cada ítem de cada orden, y recalcula su estado — esto NO toca stock ni saldos, solo lo que
       // ya se actualizó arriba en la compra recién creada.
-      const porIndice = new Map(cantidadesPorIndice);
-      const itemsActualizados = orden.items.map((oi, i) => {
-        if (!porIndice.has(i)) return oi;
-        const nuevaCantidadConvertida = Math.round(((oi.cantidadConvertida || 0) + porIndice.get(i)) * 1000) / 1000;
-        return Object.assign({}, oi, { cantidadConvertida: nuevaCantidadConvertida });
-      });
-      const totalmenteConvertida = itemsActualizados.every(it => (it.cantidadConvertida || 0) >= it.cantidad - 0.0001);
-      const algoConvertido = itemsActualizados.some(it => (it.cantidadConvertida || 0) > 0);
-      const nuevoEstadoOrden = totalmenteConvertida ? 'convertida' : (algoConvertido ? 'parcial' : 'pendiente');
-      await db.collection('ordenes_compra').updateOne({ _id: orden._id }, { $set: {
-        items: itemsActualizados, estado: nuevoEstadoOrden, updatedAt: new Date()
-      } });
+      for (const o of ordenes) {
+        const porIndice = new Map(refs.filter(x => x.orden === o).map(x => [x.idx, x.cantidad]));
+        const itemsActualizados = o.items.map((oi, i) => {
+          if (!porIndice.has(i)) return oi;
+          const nuevaCantidadConvertida = Math.round(((oi.cantidadConvertida || 0) + porIndice.get(i)) * 1000) / 1000;
+          return Object.assign({}, oi, { cantidadConvertida: nuevaCantidadConvertida });
+        });
+        const totalmenteConvertida = itemsActualizados.every(it => (it.cantidadConvertida || 0) >= it.cantidad - 0.0001);
+        const algoConvertido = itemsActualizados.some(it => (it.cantidadConvertida || 0) > 0);
+        const nuevoEstadoOrden = totalmenteConvertida ? 'convertida' : (algoConvertido ? 'parcial' : 'pendiente');
+        await db.collection('ordenes_compra').updateOne({ _id: o._id }, { $set: {
+          items: itemsActualizados, estado: nuevoEstadoOrden, updatedAt: new Date()
+        } });
+      }
 
       // Los pagos hechos sobre la orden quedan imputados a esta factura (hasta su saldo).
-      const pagosImputados = await aplicarPagosDeOrden(db, req, orden, compra._id);
+      let pagosImputados = [];
+      for (const o of ordenes) pagosImputados = pagosImputados.concat(await aplicarPagosDeOrden(db, req, o, compra._id));
       if (pagosImputados.length) {
         const actualizada = await db.collection('compras').findOne({ _id: compra._id });
         actualizada.pagosDeOrdenImputados = pagosImputados.reduce((a, x) => a + x.monto, 0);
@@ -1330,7 +1341,25 @@ router.post('/ordenes/:id/convertir', authAdmin, async (req, res) => {
       }
       return compra;
     }));
-    res.json(resultado);
+  }
+}
+
+router.post('/ordenes/:id/convertir', authAdmin, async (req, res) => {
+  try {
+    const id = toObjectId(req.params.id);
+    if (!id) throw err(400, 'id inválido');
+    res.json(await convertirOrdenesEnCompra(req, [id], req.body || {}));
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Varias órdenes del mismo proveedor → UNA factura. body: igual que /ordenes/:id/convertir + { ordenIds: [...] } y cada ítem con su ordenId.
+router.post('/ordenes/convertir-varias', authAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const ids = [...new Set((Array.isArray(body.ordenIds) ? body.ordenIds : []).map(x => String(x)))].map(toObjectId);
+    if (!ids.length || ids.some(x => !x)) throw err(400, 'Elegí las órdenes de compra a convertir');
+    if (ids.length > 30) throw err(400, 'Máximo 30 órdenes por factura');
+    res.json(await convertirOrdenesEnCompra(req, ids, body));
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 

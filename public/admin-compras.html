@@ -262,10 +262,15 @@
           <button class="btn" onclick="abrirNuevaOrden()">+ Nueva orden</button>
         </div>
       </div>
+      <div id="ordenesSelBar" class="card hidden" style="display:none;background:#eef6ff;border:1px solid #bcd7f5;padding:10px 14px;margin-bottom:8px;align-items:center;gap:10px;flex-wrap:wrap">
+        <strong id="ordenesSelTxt"></strong>
+        <button class="btn small" onclick="convertirOrdenesSeleccionadas()">Convertir en una sola factura</button>
+        <button class="btn small secondary" onclick="ordenesSel.clear();cargarOrdenes()">Limpiar</button>
+      </div>
       <div class="card">
         <table>
-          <thead><tr><th>Nº</th><th>Fecha</th><th>Proveedor</th><th>Estimado</th><th>Estado</th><th></th></tr></thead>
-          <tbody id="ordenesBody"><tr><td colspan="6" class="muted">Cargando...</td></tr></tbody>
+          <thead><tr><th style="width:28px"></th><th>Nº</th><th>Fecha</th><th>Proveedor</th><th>Estimado</th><th>Estado</th><th></th></tr></thead>
+          <tbody id="ordenesBody"><tr><td colspan="7" class="muted">Cargando...</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -1555,7 +1560,7 @@ async function cargarPagos(){
   if (document.getElementById('fpHasta').value) params.set('hasta', document.getElementById('fpHasta').value);
   const r = await fetch(BASE + '/pagos?' + params.toString(), {headers: headersAuth()});
   const body = document.getElementById('pagosBody');
-  if (!r.ok) { body.innerHTML = '<tr><td colspan="6" class="err">No se pudo cargar.</td></tr>'; return; }
+  if (!r.ok) { body.innerHTML = '<tr><td colspan="7" class="err">No se pudo cargar.</td></tr>'; return; }
   pagosCache = await r.json();
   if (!pagosCache.length) { body.innerHTML = '<tr><td colspan="6" class="muted">No hay pagos registrados todavía.</td></tr>'; return; }
   body.innerHTML = pagosCache.map(p => `
@@ -1885,6 +1890,20 @@ async function confirmarPagoCuenta(){
 const ESTADO_ORDEN_LABEL = { pendiente: 'Pendiente', parcial: 'Parcial', convertida: 'Convertida', anulada: 'Anulada' };
 const ESTADO_RECEPCION_ORDEN_LABEL = { pendiente: 'Sin recibir', parcial: 'Recibida parcial', recibida: 'Recibida' };
 let ordenesCache = [];
+const ordenesSel = new Set();
+function ordenSeleccionable(o){ return o.estado === 'pendiente' || o.estado === 'parcial'; }
+function tildarOrden(id, on){ if (on) ordenesSel.add(id); else ordenesSel.delete(id); actualizarBarraOrdenes(); }
+function actualizarBarraOrdenes(){
+  const bar = document.getElementById('ordenesSelBar'); if (!bar) return;
+  const n = ordenesSel.size;
+  bar.style.display = n ? 'flex' : 'none';
+  document.getElementById('ordenesSelTxt').textContent = n + (n === 1 ? ' orden seleccionada' : ' órdenes seleccionadas');
+}
+function convertirOrdenesSeleccionadas(){
+  const ids = [...ordenesSel].filter(id => ordenesCache.some(o => o._id === id));
+  if (!ids.length) return;
+  abrirConvertirOrdenes(ids);
+}
 
 async function cargarOrdenes(){
   const params = new URLSearchParams();
@@ -1896,9 +1915,11 @@ async function cargarOrdenes(){
   const body = document.getElementById('ordenesBody');
   if (!r.ok) { body.innerHTML = '<tr><td colspan="6" class="err">No se pudo cargar.</td></tr>'; return; }
   ordenesCache = await r.json();
-  if (!ordenesCache.length) { body.innerHTML = '<tr><td colspan="6" class="muted">No hay órdenes de compra cargadas todavía.</td></tr>'; return; }
+  if (!ordenesCache.length) { body.innerHTML = '<tr><td colspan="7" class="muted">No hay órdenes de compra cargadas todavía.</td></tr>'; return; }
+  [...ordenesSel].forEach(id => { const o = ordenesCache.find(x => x._id === id); if (!o || !ordenSeleccionable(o)) ordenesSel.delete(id); });
   body.innerHTML = ordenesCache.map(o => `
     <tr>
+      <td>${ordenSeleccionable(o) ? `<input type="checkbox" ${ordenesSel.has(o._id) ? 'checked' : ''} onchange="tildarOrden('${o._id}', this.checked)" title="Elegir para armar una sola factura">` : ''}</td>
       <td><strong>#${o.numero}</strong></td>
       <td class="muted">${fechaCorta(o.fecha)}</td>
       <td>${escapeHtml(o.proveedorNombre)}</td>
@@ -1907,6 +1928,7 @@ async function cargarOrdenes(){
       <td><button class="btn small secondary" onclick="verDetalleOrden('${o._id}')">Ver</button></td>
     </tr>
   `).join('');
+  actualizarBarraOrdenes();
 }
 
 function abrirNuevaOrden(){
@@ -2169,7 +2191,7 @@ async function anularOrden(id){
   const o = ordenesCache.find(x => x._id === id);
   const motivo = prompt('¿Por qué se anula esta orden? (opcional)') || '';
   if (motivo === null) return;
-  const aviso = (o.pagadoSinAplicar || 0) > 0.009 ? `\n\nOJO: tiene ${money(o.pagadoSinAplicar)} pagados sin imputar. Esos pagos no se borran: quedan a cuenta del proveedor (pestaña Pagos) para aplicarlos a otra factura, o anularlos para recuperar la plata.` : '';
+  const aviso = (ords.reduce((a, x) => a + (x.pagadoSinAplicar || 0), 0)) > 0.009 ? `\n\nOJO: tiene ${money(o.pagadoSinAplicar)} pagados sin imputar. Esos pagos no se borran: quedan a cuenta del proveedor (pestaña Pagos) para aplicarlos a otra factura, o anularlos para recuperar la plata.` : '';
   if (!confirm(`¿Anular la orden #${o.numero}?${aviso}`)) return;
   try{
     const r = await fetch(BASE + '/ordenes/' + id + '/anular', {method:'POST', headers: headersAuthJson(), body: JSON.stringify({motivo})});
@@ -2200,7 +2222,7 @@ async function abrirRecibirOrden(id){
     const unidadLabel = producto ? (UNIDAD_LABEL_COMPRA[producto.unidad] || producto.unidad || '') : '';
     const conBulto = producto && producto.unidadesPorBulto > 0;
     return `
-    <div class="fila-item" data-orden-item-index="${i}" data-pendiente="${pendiente}">
+    <div class="fila-item" data-orden-id="${ord._id}" data-orden-item-index="${i}" data-pendiente="${pendiente}">
       <div class="campo-producto">
         <label>${escapeHtml(it.sku||'')} — ${escapeHtml(it.nombre)}</label>
         <div class="muted" style="font-size:11px">Pendiente de recibir: ${pendiente}</div>
@@ -2240,7 +2262,7 @@ async function confirmarRecibirOrden(id){
   document.querySelectorAll('#roFilasItems .fila-item').forEach(fila => {
     const idx = Number(fila.dataset.ordenItemIndex);
     const cantidad = Number(fila.querySelector('.cant-unidad').value);
-    if (cantidad > 0) items.push({ ordenItemIndex: idx, cantidad });
+    if (cantidad > 0) items.push({ ordenId: fila.dataset.ordenId, ordenItemIndex: idx, cantidad });
   });
   if (!items.length) { errEl.textContent = 'Ingresá al menos una cantidad a recibir'; return; }
   try{
@@ -2259,11 +2281,17 @@ async function confirmarRecibirOrden(id){
 // acá se cargan los datos del comprobante fiscal (llegó la factura de
 // verdad) y el IVA por artículo, y recién acá se puede elegir ingresar
 // stock.
-async function abrirConvertirOrden(id){
-  const o = ordenesCache.find(x => x._id === id);
-  if (!o) return;
-  await asegurarProductos(o.items.map(it => it.productoId));
-  const filas = o.items.map((it, i) => {
+async function abrirConvertirOrden(id){ return abrirConvertirOrdenes([id]); }
+
+// Una o varias órdenes del MISMO proveedor → una sola factura/compra.
+async function abrirConvertirOrdenes(ids){
+  const ords = ids.map(id => ordenesCache.find(x => x._id === id)).filter(Boolean);
+  if (!ords.length) return;
+  if (new Set(ords.map(x => String(x.proveedorId))).size > 1) { alert('Las órdenes tienen que ser del mismo proveedor para armar una sola factura.'); return; }
+  const o = ords[0];
+  const varias = ords.length > 1;
+  await asegurarProductos(ords.flatMap(x => x.items.map(it => it.productoId)));
+  const filas = ords.map(ord => (varias ? `<div style="font-weight:700;margin:12px 0 4px">Orden #${ord.numero} · ${fechaCorta(ord.fecha)}</div>` : '') + ord.items.map((it, i) => {
     const pendiente = Math.round((it.cantidad - (it.cantidadConvertida || 0)) * 1000) / 1000;
     if (pendiente <= 0) return '';
     const producto = productosCache.find(p => String(p._id) === String(it.productoId));
@@ -2297,15 +2325,15 @@ async function abrirConvertirOrden(id){
       </div>
       <div class="campo-subtotal"><span class="subtotal-valor">$ 0,00</span></div>
     </div>
-  `;}).join('');
+  `;}).join('')).join('');
 
   document.getElementById('modalRoot').innerHTML = `
     <div class="modal-bg">
       <div class="modal wide">
         <span class="close-x" onclick="cerrarModal()">✕</span>
-        <h2>Convertir orden #${o.numero} en compra</h2>
+        <h2>${varias ? `Convertir ${ords.length} órdenes (${ords.map(x => '#' + x.numero).join(', ')}) en UNA sola compra` : `Convertir orden #${o.numero} en compra`}</h2>
         <p class="muted" style="margin-top:-8px">Desmarcá lo que todavía no llegó — queda pendiente en la orden para convertir después.</p>
-        ${(o.pagadoSinAplicar || 0) > 0.009 ? `<p style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:8px;padding:8px 12px;margin:6px 0"><strong>Esta orden tiene ${money(o.pagadoSinAplicar)} pagados.</strong> Al registrar la compra se imputan solos a esta factura (hasta su saldo).</p>` : ''}
+        ${(o.pagadoSinAplicar || 0) > 0.009 ? `<p style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:8px;padding:8px 12px;margin:6px 0"><strong>${varias ? 'Estas órdenes tienen' : 'Esta orden tiene'} ${money(ords.reduce((a, x) => a + (x.pagadoSinAplicar || 0), 0))} pagados.</strong> Al registrar la compra se imputan solos a esta factura (hasta su saldo).</p>` : ''}
         <div class="grid3">
           <div><label>Condición de pago</label><input id="coCondicionPago" value="${escapeHtml(o.condicionPago||'')}"></div>
           <div><label>Fecha</label><input id="coFecha" type="date" value="${new Date(Date.now()-3*3600000).toISOString().slice(0,10)}"></div>
@@ -2337,7 +2365,7 @@ async function abrirConvertirOrden(id){
 
         <div class="totales-box" id="coTotales"></div>
         <div class="err" id="coErr"></div>
-        <button class="btn" style="margin-top:10px" onclick="confirmarConvertirOrden('${o._id}')">Registrar compra</button>
+        <button class="btn" style="margin-top:10px" onclick="confirmarConvertirOrden('${ords.map(x => x._id).join(',')}')">Registrar compra</button>
       </div>
     </div>
   `;
@@ -2438,10 +2466,14 @@ async function confirmarConvertirOrden(id){
   if (!body.puntoVenta) { errEl.textContent = 'Falta el punto de venta del comprobante'; return; }
   if (!body.comprobanteNumero) { errEl.textContent = 'Falta el número del comprobante'; return; }
   try{
-    const r = await fetch(BASE + '/ordenes/' + id + '/convertir', {method:'POST', headers: headersAuthJson(), body: JSON.stringify(body)});
+    const lista = String(id).split(',');
+    let r;
+    if (lista.length > 1) { body.ordenIds = lista; r = await fetch(BASE + '/ordenes/convertir-varias', {method:'POST', headers: headersAuthJson(), body: JSON.stringify(body)}); }
+    else r = await fetch(BASE + '/ordenes/' + lista[0] + '/convertir', {method:'POST', headers: headersAuthJson(), body: JSON.stringify(body)});
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || 'Error al convertir');
     cerrarModal();
+    ordenesSel.clear();
     await cargarOrdenes();
     await cargarCompras();
   }catch(e){

@@ -261,7 +261,7 @@ function tildar(id, on){ on ? seleccion.add(id) : seleccion.delete(id); barra();
 function barra(){
   const el = document.getElementById('barraSel'); if (!el) return;
   el.style.display = seleccion.size ? 'flex' : 'none';
-  el.innerHTML = `<b>${seleccion.size} seleccionado(s)</b> <button class="btn small" onclick="cambiar([...seleccion],'pedido')">Marcar como pedido</button> <button class="btn secondary small" onclick="cambiar([...seleccion],'recibido')">Marcar como recibido</button>`;
+  el.innerHTML = `<b>${seleccion.size} seleccionado(s)</b> <button class="btn small" onclick="cambiar([...seleccion],'pedido')">Marcar como pedido</button> <button class="btn secondary small" onclick="cambiar([...seleccion],'recibido')">Marcar como recibido</button>${YO.compras ? ' <button class="btn small" onclick="seleccionGenerarOrden()">Generar orden de compra</button>' : ''}`;
 }
 async function cambiar(ids, estado){
   const r = await fetch(BASE + '/estado', {method:'POST', headers: headersJson(), body: JSON.stringify({ids, estado})});
@@ -375,11 +375,20 @@ function listadoImprimir(){
 // Crea la orden de compra (pendiente, sin mover stock ni saldos) con lo que se le pidió al proveedor y deja los pedidos marcados con su número.
 async function listadoGenerarOrden(){
   if (!lsValido()) return;
+  await generarOrdenDe(lsItems(), listado.prov.nombre);
+}
+// Varios pedidos tildados (de un mismo proveedor) → UNA orden de compra.
+async function seleccionGenerarOrden(){
+  const elegidos = datos.filter(p => seleccion.has(String(p._id)));
+  if (new Set(elegidos.map(p => String(p.proveedorId))).size > 1) { alert('Para armar una sola orden de compra, los pedidos tienen que ser del mismo proveedor.'); return; }
+  await generarOrdenDe(elegidos, elegidos[0] && elegidos[0].proveedorNombre || 'el proveedor');
+}
+async function generarOrdenDe(items, provNombre){
   // Entran los que están por pedir y también los que ya se pidieron al proveedor pero todavía no tienen orden de compra (se les conserva la fecha de pedido).
-  const elegidos = lsItems().filter(p => p.estado === 'pendiente' || (p.estado === 'pedido' && !p.ordenCompraNumero));
+  const elegidos = items.filter(p => p.estado === 'pendiente' || (p.estado === 'pedido' && !p.ordenCompraNumero));
   if (!elegidos.length) { alert('Los productos elegidos ya tienen orden de compra (o están recibidos).'); return; }
   const yaPedidos = elegidos.filter(p => p.estado === 'pedido').length;
-  if (!confirm(`Se va a crear una orden de compra para ${listado.prov.nombre} con ${elegidos.length} producto(s)` + (yaPedidos ? ` (${yaPedidos} ya estaba${yaPedidos===1?'':'n'} como pedido)` : '') + '. ¿Seguimos?')) return;
+  if (!confirm(`Se va a crear una orden de compra para ${provNombre} con ${elegidos.length} producto(s)` + (yaPedidos ? ` (${yaPedidos} ya estaba${yaPedidos===1?'':'n'} como pedido)` : '') + '. ¿Seguimos?')) return;
   const m2 = elegidos.filter(p => p.unidad === 'm2');
   const body = {
     proveedorId: elegidos[0].proveedorId,
@@ -393,7 +402,7 @@ async function listadoGenerarOrden(){
   const r2 = await fetch(BASE + '/estado', {method:'POST', headers: headersJson(), body: JSON.stringify({ids: elegidos.map(p => String(p._id)), estado: 'pedido', ordenCompraId: oc._id, ordenCompraNumero: oc.numero})});
   if (!r2.ok) alert('La orden de compra N° ' + oc.numero + ' se creó, pero no se pudieron marcar los pedidos. Marcalos a mano.');
   else alert('Orden de compra N° ' + oc.numero + ' creada. La ves en Compras → Órdenes de compra.');
-  cerrarModal(); cargar();
+  cerrarModal(); seleccion.clear(); cargar();
 }
 async function listadoMarcarPedido(){
   if (!lsValido()) return;
