@@ -47,55 +47,89 @@
   }
   const btn = (act, i, txt, title) => '<button type="button" data-pb="' + act + '" data-i="' + i + '" title="' + esc(title) + '" style="border:1px solid var(--border,#ccc);background:transparent;border-radius:6px;font-size:11.5px;padding:2px 7px;cursor:pointer;color:inherit;font-family:inherit">' + txt + '</button>';
 
+  // ---- Vista simplificada (3/12/2026, pedido de Mato: "la campanita es muy desordenada, tanta información hace que se pasen cosas de largo") ----
+  //  * Una fila compacta por pendiente: qué es, un detalle corto y hace cuánto. Las acciones quedan detrás de «⋯».
+  //  * Agrupado por tema, lo urgente primero; los grupos sin urgencias arrancan cerrados y cada grupo muestra pocas filas ("ver N más").
+  //  * Arriba, un solo resumen: cuántas urgentes y cuántas en total.
+  const MAX_FILAS = 5;
+  const vista = { abiertos: new Map(), ultimo: new Map(), masGrupos: new Set(), filaAbierta: null };
+  const clavePend = it => it.tipo + '|' + it.id;
+  function hace(it) {
+    if (!it.fecha) return '';
+    const d = new Date(it.fecha), ms = Date.now() - d.getTime();
+    if (it.tipo === 'recordatorio') { return d.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+    const dias = Math.floor(ms / 86400000);
+    if (dias <= 0) return 'hoy';
+    if (dias === 1) return 'ayer';
+    if (dias < 30) return 'hace ' + dias + ' d';
+    return 'hace ' + Math.floor(dias / 30) + ' m';
+  }
+  const clip = n => 'display:-webkit-box;-webkit-line-clamp:' + n + ';-webkit-box-orient:vertical;overflow:hidden';
   function fila(it, i, opts) {
-    const u = URG[urgDe(it)], url = destino(it);
-    const ocultos = opts && opts.ocultos;
-    let acciones;
+    opts = opts || {};
+    const u = URG[urgDe(it)], url = destino(it), ocultos = opts.ocultos, alta = urgDe(it) === 'alta';
+    const abierta = vista.filaAbierta === clavePend(it);
+    let acciones = '';
     if (ocultos) {
-      acciones = btn('restaurar', i, '↩ Volver a la bandeja', 'Restaurar este pendiente') + (it.oculto === 'pospuesta' && it.ocultoHasta ? ' <span style="font-size:11px;opacity:.65">Vuelve el ' + esc(new Date(it.ocultoHasta).toLocaleDateString('es-AR')) + '</span>' : ' <span style="font-size:11px;opacity:.65">Descartado</span>');
-    } else {
+      acciones = btn('restaurar', i, '↩ Volver a la bandeja', 'Restaurar este pendiente') + (it.oculto === 'pospuesta' && it.ocultoHasta ? ' <span style="font-size:11px;opacity:.65">Vuelve el ' + esc(new Date(it.ocultoHasta).toLocaleDateString('es-AR')) + '</span>' : '');
+    } else if (abierta) {
       acciones = (it.tipo === 'recordatorio' ? btn('hecho', i, '✓ Hecho', 'Marcar el recordatorio como hecho') : btn('descartar', i, '✕ Descartar', 'Sacarlo de la bandeja')) + ' ' +
         '<span style="position:relative;display:inline-block">' + btn('posponer', i, '⏰ Posponer', 'Que vuelva a aparecer más adelante') + '</span> ' +
         btn('seguimiento', i, '➕ Seguimiento', 'Crear un recordatorio para hacer el seguimiento');
     }
-    return '<div class="pn-bj-fila" data-i="' + i + '" style="padding:10px 14px;border-bottom:1px solid var(--border,#eee);border-left:4px solid ' + (ocultos ? 'transparent' : u.color) + ';' + (url && !ocultos ? 'cursor:pointer' : '') + '">' +
-      '<div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1;min-width:0"><b>' + esc(it.titulo) + '</b>' +
-      '<div style="font-size:12.5px;opacity:.75">' + esc(it.subtitulo || '') + '</div>' +
-      '<div style="font-size:11.5px;opacity:.6">' + fmtFecha(it) + (opts && opts.mostrarModulo ? ' · ' + esc(moduloDe(it.tipo)) : '') + '</div></div>' +
-      (ocultos ? '' : '<span title="Urgencia ' + u.rotulo.toLowerCase() + '" style="flex:none;font-size:10.5px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:' + u.color + ';background:' + u.fondo + ';border-radius:999px;padding:2px 8px">' + u.rotulo + '</span>') +
-      '</div><div class="pn-bj-acc" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' + acciones + '</div></div>';
+    return '<div class="pn-bj-fila" data-i="' + i + '" title="' + esc(it.titulo + (it.subtitulo ? ' — ' + it.subtitulo : '')) + '" style="padding:8px 12px;border-bottom:1px solid var(--border,#eee);border-left:3px solid ' + (ocultos ? 'transparent' : u.color) + ';' + (url && !ocultos ? 'cursor:pointer' : '') + '">' +
+      '<div style="display:flex;gap:8px;align-items:center"><div style="flex:1;min-width:0">' +
+      '<div style="font-weight:700;font-size:13px;' + clip(1) + '">' + esc(it.titulo) + '</div>' +
+      (it.subtitulo ? '<div style="font-size:12px;opacity:.7;' + clip(2) + '">' + esc(it.subtitulo) + '</div>' : '') + '</div>' +
+      (ocultos ? '' : '<span style="flex:none;font-size:11.5px;white-space:nowrap;' + (alta ? 'color:' + u.color + ';font-weight:800' : 'opacity:.6') + '">' + esc(hace(it)) + '</span>' +
+        '<button type="button" data-pb="acciones" data-i="' + i + '" title="Descartar, posponer, seguimiento…" style="flex:none;border:0;background:' + (abierta ? 'rgba(128,128,128,.22)' : 'transparent') + ';border-radius:6px;font-size:16px;line-height:1;padding:2px 7px;cursor:pointer;color:inherit">⋯</button>') +
+      '</div>' + (acciones ? '<div class="pn-bj-acc" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' + acciones + '</div>' : '') + '</div>';
   }
-  const cabecera = (txt, n, color) => '<div style="padding:6px 14px;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;background:rgba(128,128,128,.12);position:sticky;top:0;z-index:1;' + (color ? 'color:' + color : 'opacity:.7') + '">' + esc(txt) + ' · ' + n + '</div>';
+  const cabecera = (txt, n, color) => '<div style="padding:6px 14px;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;background:rgba(128,128,128,.12);position:sticky;top:0;z-index:1;' + (color ? 'color:' + color : 'opacity:.7') + '">' + esc(txt) + ' (' + n + ')</div>';
+  const cabeceraGrupo = (nom, n, altas, abierto) => '<div data-pb="grupo" data-g="' + esc(nom) + '" style="padding:7px 12px;display:flex;gap:8px;align-items:center;cursor:pointer;background:rgba(128,128,128,.10);border-bottom:1px solid var(--border,#eee);position:sticky;top:0;z-index:1">' +
+    '<span style="font-size:11px;opacity:.7">' + (abierto ? '▾' : '▸') + '</span><b style="font-size:12.5px;flex:1">' + esc(nom) + '</b>' +
+    (altas ? '<span style="font-size:10.5px;font-weight:800;color:' + URG.alta.color + ';background:' + URG.alta.fondo + ';border-radius:999px;padding:1px 8px">' + altas + ' urgente' + (altas === 1 ? '' : 's') + '</span>' : '') +
+    '<span style="font-size:11.5px;font-weight:700;opacity:.65">' + n + '</span></div>';
 
-  // HTML de toda la lista. items = los que se muestran (orden = el que viene del servidor); opts: {agrupar:'urgencia'|'modulo', ocultos}
+  // HTML de toda la lista. items = los que se muestran (orden = el que viene del servidor); opts: {ocultos}
   function render(items, opts) {
     opts = opts || {};
     if (!items.length) return '<div style="padding:22px 14px;text-align:center;opacity:.65;font-size:13px">' + (opts.ocultos ? 'No hay pendientes descartados ni pospuestos.' : 'Bandeja vacía 🎉') + '</div>';
     const idx = items.map((it, i) => ({ it, i }));
-    const modo = opts.ocultos ? 'plano' : (opts.agrupar || agruparPreferido());
-    let out = '';
-    if (modo === 'urgencia') {
-      ['alta', 'media', 'baja'].forEach(k => { const l = idx.filter(x => urgDe(x.it) === k); if (!l.length) return; out += cabecera('Urgencia ' + URG[k].rotulo.toLowerCase(), l.length, URG[k].color) + l.map(x => fila(x.it, x.i, { mostrarModulo: true })).join(''); });
-    } else if (modo === 'modulo') {
-      const orden = GRUPOS.map(g => g[0]).concat(['Otros']);
-      orden.forEach(nom => { const l = idx.filter(x => moduloDe(x.it.tipo) === nom); if (!l.length) return; out += cabecera(nom, l.length) + l.map(x => fila(x.it, x.i, {})).join(''); });
-    } else out = idx.map(x => fila(x.it, x.i, { ocultos: opts.ocultos, mostrarModulo: !opts.ocultos })).join('');
-    return out;
+    if (opts.ocultos) return idx.map(x => fila(x.it, x.i, { ocultos: true })).join('');
+    const porUrg = (a, b) => URG[urgDe(a.it)].orden - URG[urgDe(b.it)].orden;
+    const orden = GRUPOS.map(g => g[0]).concat(['Otros']);
+    const grupos = orden.map(nom => {
+      const l = idx.filter(x => moduloDe(x.it.tipo) === nom).sort(porUrg);
+      return { nom, l, altas: l.filter(x => urgDe(x.it) === 'alta').length };
+    }).filter(g => g.l.length);
+    grupos.sort((a, b) => (b.altas > 0) - (a.altas > 0)); // lo urgente arriba (el sort es estable: el resto conserva el orden del catálogo)
+    const chico = items.length <= 6;
+    return grupos.map(g => {
+      const abierto = vista.abiertos.has(g.nom) ? vista.abiertos.get(g.nom) : (g.altas > 0 || chico || grupos.length === 1);
+      vista.ultimo.set(g.nom, abierto);
+      let out = cabeceraGrupo(g.nom, g.l.length, g.altas, abierto);
+      if (!abierto) return out;
+      const todas = vista.masGrupos.has(g.nom), ver = todas ? g.l : g.l.slice(0, MAX_FILAS);
+      out += ver.map(x => fila(x.it, x.i, {})).join('');
+      if (g.l.length > ver.length) out += '<div data-pb="mas" data-g="' + esc(g.nom) + '" style="padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer;opacity:.8;text-decoration:underline">Ver ' + (g.l.length - ver.length) + ' más…</div>';
+      return out;
+    }).join('');
   }
-  function agruparPreferido() { try { return localStorage.getItem(CLAVE_AGRUPAR) === 'modulo' ? 'modulo' : 'urgencia'; } catch (e) { return 'urgencia'; } }
-  function guardarAgrupar(v) { try { localStorage.setItem(CLAVE_AGRUPAR, v); } catch (e) {} }
+  function agruparPreferido() { return 'modulo'; }
+  function guardarAgrupar() {}
 
-  // Barra superior de la bandeja: cuántas de cada urgencia, selector de agrupación y acceso a descartados.
+  // Barra superior: un solo resumen y el acceso a descartados.
   function barra(items, cantOcultos, opts) {
     opts = opts || {};
-    const c = { alta: 0, media: 0, baja: 0 }; items.forEach(it => { c[urgDe(it)]++; });
-    const modo = opts.ocultos ? 'plano' : agruparPreferido();
-    const chip = k => '<span style="font-size:11px;font-weight:800;color:' + URG[k].color + ';background:' + URG[k].fondo + ';border-radius:999px;padding:2px 8px">' + c[k] + ' ' + URG[k].rotulo.toLowerCase() + '</span>';
-    const sel = (v, t) => '<button type="button" data-pb="agrupar" data-v="' + v + '" style="border:1px solid var(--border,#ccc);background:' + (modo === v ? 'rgba(128,128,128,.22)' : 'transparent') + ';border-radius:6px;font-size:11.5px;padding:2px 8px;cursor:pointer;color:inherit;font-family:inherit">' + t + '</button>';
-    return '<div style="padding:8px 14px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border,#eee)">' +
-      (opts.ocultos ? '<button type="button" data-pb="volver" style="border:1px solid var(--border,#ccc);background:transparent;border-radius:6px;font-size:12px;padding:3px 9px;cursor:pointer;color:inherit;font-family:inherit">← Volver a la bandeja</button>' :
-        chip('alta') + chip('media') + chip('baja') + '<span style="flex:1"></span>' + sel('urgencia', 'Por urgencia') + sel('modulo', 'Por módulo') +
-        (cantOcultos ? '<button type="button" data-pb="ver-ocultos" style="border:0;background:transparent;text-decoration:underline;font-size:11.5px;cursor:pointer;color:inherit;opacity:.75;font-family:inherit">Descartados / pospuestos (' + cantOcultos + ')</button>' : '')) + '</div>';
+    const altas = items.filter(it => urgDe(it) === 'alta').length;
+    const resumen = altas
+      ? '<b style="color:' + URG.alta.color + '">' + altas + ' urgente' + (altas === 1 ? '' : 's') + '</b> <span style="opacity:.65">· ' + items.length + ' en total</span>'
+      : '<span style="opacity:.75">' + items.length + ' pendiente' + (items.length === 1 ? '' : 's') + ', nada urgente</span>';
+    return '<div style="padding:8px 14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border,#eee);font-size:12.5px">' +
+      (opts.ocultos ? '<button type="button" data-pb="volver" style="border:1px solid var(--border,#ccc);background:transparent;border-radius:6px;font-size:12px;padding:3px 9px;cursor:pointer;color:inherit;font-family:inherit">← Volver a la bandeja</button>'
+        : resumen + '<span style="flex:1"></span>' +
+          (cantOcultos ? '<button type="button" data-pb="ver-ocultos" style="border:0;background:transparent;text-decoration:underline;font-size:11.5px;cursor:pointer;color:inherit;opacity:.75;font-family:inherit">Descartados / pospuestos (' + cantOcultos + ')</button>' : '')) + '</div>';
   }
 
   async function llamar(hdrs, ruta, body) {
@@ -168,7 +202,9 @@
         e.stopPropagation();
         const act = b.dataset.pb, items = ctx.getItems(), it = items[Number(b.dataset.i)];
         try {
-          if (act === 'agrupar') { guardarAgrupar(b.dataset.v); ctx.repintar && ctx.repintar(); return; }
+          if (act === 'grupo') { const g = b.dataset.g; vista.abiertos.set(g, !vista.ultimo.get(g)); ctx.repintar && ctx.repintar(); return; }
+          if (act === 'mas') { vista.masGrupos.add(b.dataset.g); ctx.repintar && ctx.repintar(); return; }
+          if (act === 'acciones') { const k = it ? clavePend(it) : null; vista.filaAbierta = vista.filaAbierta === k ? null : k; ctx.repintar && ctx.repintar(); return; }
           if (act === 'ver-ocultos') { ctx.verOcultos && ctx.verOcultos(); return; }
           if (act === 'volver') { ctx.volver && ctx.volver(); return; }
           if (!it) return;
