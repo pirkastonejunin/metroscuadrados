@@ -315,10 +315,14 @@ router.get('/resumen-saldos', authAdmin, async (req, res) => {
   try {
     const saldos = await conReintento(async () => {
       const db = await getDb();
-      const ids = (await db.collection('clientes').find(Object.assign({}, filtroOrgClientes(req))).project({ _id: 1 }).toArray()).map(c => c._id); // clienteId se guarda como ObjectId
-      const docs = await db.collection('cuenta_corriente_saldos').find({ clienteId: { $in: ids } }).toArray();
+      // Las dos consultas en paralelo y sin armar un $in gigante: se cruzan en memoria (clienteId se guarda como ObjectId).
+      const [cli, docs] = await Promise.all([
+        db.collection('clientes').find(Object.assign({}, filtroOrgClientes(req))).project({ _id: 1 }).toArray(),
+        db.collection('cuenta_corriente_saldos').find({}).project({ clienteId: 1, saldo: 1 }).toArray()
+      ]);
+      const propios = new Set(cli.map(c => String(c._id)));
       const out = {};
-      docs.forEach(d => { out[String(d.clienteId)] = Math.round((d.saldo || 0) * 100) / 100; });
+      docs.forEach(d => { const k = String(d.clienteId); if (propios.has(k)) out[k] = Math.round((d.saldo || 0) * 100) / 100; });
       return out;
     });
     res.json({ saldos });

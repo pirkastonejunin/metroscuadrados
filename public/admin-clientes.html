@@ -259,15 +259,21 @@ async function iniciarApp(){
 if (TOKEN) iniciarApp(); else document.getElementById('loginScreen').classList.remove('hidden');
 
 let clientesCache = [];
+const FILAS_CLI = 100;       // filas que se dibujan por vez (con miles de clientes, dibujarlas todas era lo que tardaba)
+let limiteFilasCli = FILAS_CLI;
+function mostrarMasCli(todos){ limiteFilasCli = todos ? Infinity : limiteFilasCli + FILAS_CLI; renderClientes(); }
 async function cargarClientes(){
   const params = new URLSearchParams();
+  const pSaldos = cargarResumenSaldosCli();   // en paralelo con la lista
   // (18/11/2026) Se baja la lista completa una vez y la búsqueda se filtra acá, al instante (antes cada letra pedía todo al servidor y el resultado llegaba tarde y pisaba lo escrito).
   if (document.getElementById('fInactivos').checked) params.set('incluirInactivos', '1');
   const r = await fetch(BASE + '?' + params.toString(), {headers: headersAuth()});
   const body = document.getElementById('clientesBody');
   if (!r.ok) { body.innerHTML = '<tr><td colspan="7" class="err">No se pudo cargar.</td></tr>'; return; }
   clientesCache = await r.json();
-  await cargarResumenSaldosCli();
+  limiteFilasCli = FILAS_CLI;
+  renderClientes();           // la lista aparece ya; los saldos se completan cuando llegan
+  await pSaldos;
   renderClientes();
 }
 
@@ -287,7 +293,7 @@ function saldoCli(id){
 }
 const _sinTildes = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 let _tBusqCli = null;
-function buscarClientesLocal(){ clearTimeout(_tBusqCli); _tBusqCli = setTimeout(renderClientes, 120); }
+function buscarClientesLocal(){ clearTimeout(_tBusqCli); _tBusqCli = setTimeout(() => { limiteFilasCli = FILAS_CLI; renderClientes(); }, 120); }
 function clientesBuscados(){
   const q = _sinTildes((document.getElementById('fBusqueda') || {}).value || '').trim();
   if (!q) return clientesCache;
@@ -309,7 +315,7 @@ function clientesVisibles(){
   if (filtroSaldoCli === 'favor') l.sort((a, b) => saldoCli(a._id) - saldoCli(b._id));
   return l;
 }
-function toggleFiltroSaldoCli(f){ filtroSaldoCli = filtroSaldoCli === f ? '' : f; renderClientes(); }
+function toggleFiltroSaldoCli(f){ filtroSaldoCli = filtroSaldoCli === f ? '' : f; limiteFilasCli = FILAS_CLI; renderClientes(); }
 function nombreCli(c){ return (c.apellidoRazonSocial || '') + (c.nombre ? ' ' + c.nombre : ''); }
 function renderKpisClientes(){
   const el = document.getElementById('kpisClientes'); if (!el) return;
@@ -416,7 +422,8 @@ function renderClientes(){
   renderKpisClientes();
   const visibles = clientesVisibles();
   if (!visibles.length) { body.innerHTML = `<tr><td colspan="${cols.length + 1}" class="muted">${clientesCache.length ? 'Ningún cliente coincide con el filtro.' : 'No hay clientes todavía.'}</td></tr>`; return; }
-  body.innerHTML = visibles.map(c => `
+  const mostrar = visibles.slice(0, limiteFilasCli);
+  body.innerHTML = mostrar.map(c => `
     <tr>
       ${cols.map(col => `<td${col.k === 'codigo' || col.k === 'cliente' || col.k === 'estado' || col.k === 'saldo' ? '' : ' class="muted"'}>${col.td(c)}</td>`).join('')}
       <td>
@@ -424,7 +431,7 @@ function renderClientes(){
         ${c.activo === false ? '' : `<button class="btn small danger" onclick="desactivarCliente('${c._id}', '${escapeHtml(c.apellidoRazonSocial).replace(/'/g,"\\'")}')">Desactivar</button>`}
       </td>
     </tr>
-  `).join('');
+  `).join('') + (visibles.length > mostrar.length ? `<tr><td colspan="${cols.length + 1}" style="text-align:center;padding:10px">Mostrando ${mostrar.length} de ${visibles.length} clientes — <a href="#" onclick="mostrarMasCli(false);return false">mostrar ${Math.min(FILAS_CLI, visibles.length - mostrar.length)} más</a> · <a href="#" onclick="mostrarMasCli(true);return false">mostrar todos</a> <span class="muted">(o buscá por nombre / CUIT)</span></td></tr>` : '');
 }
 
 const SEXOS = [{v:'', l:'Sin especificar'}, {v:'femenino', l:'Femenino'}, {v:'masculino', l:'Masculino'}];
