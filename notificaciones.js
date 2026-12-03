@@ -94,6 +94,7 @@ const CATALOGO = [
   { key: 'chequesVencidos', grupo: 'Tesorería', label: 'Cheques vencidos (de terceros sin depositar / propios sin pagar)', default: true, modulo: 'tesoreria' },
   { key: 'chequesPorVencer', grupo: 'Tesorería', label: 'Cheques por vencer en los próximos 3 días', default: true, modulo: 'tesoreria' },
   { key: 'cajaSinCerrar', grupo: 'Tesorería', label: 'Caja con movimientos de días anteriores sin cierre', default: true, modulo: 'tesoreria' },
+  { key: 'pedidosProveedor', grupo: 'Compras', label: 'Pedidos a proveedor cargados por pedir (avisa apenas alguien carga un pedido)', default: true, modulo: 'compras' },
   { key: 'ordenesSinRecibir', grupo: 'Compras', label: 'Órdenes de compra sin recibir hace más de 7 días', default: true, modulo: 'compras' },
   { key: 'comprasPorPagar', grupo: 'Compras', label: 'Compras con saldo a pagar hace más de 30 días', default: false, modulo: 'compras' },
   { key: 'ventasSinEntregar', grupo: 'Ventas', label: 'Ventas con mercadería sin entregar hace más de 3 días', default: true, modulo: 'ventas' },
@@ -156,6 +157,7 @@ function urgenciaDe(it, ahora) {
     case 'crm_sin_decidir': return hs >= 72 ? 'alta' : 'media';
     case 'visita': case 'caja_sin_cerrar': return dias >= 2 ? 'alta' : 'media';
     case 'obra': return dias >= 7 ? 'alta' : (dias >= 3 ? 'media' : 'baja');
+    case 'pedido_proveedor': return hs >= 48 ? 'alta' : 'media';
     case 'orden_compra': return dias >= 30 ? 'alta' : (dias >= 14 ? 'media' : 'baja');
     case 'compra_por_pagar': case 'venta_sin_cobrar': return dias >= 60 ? 'alta' : 'media';
     case 'venta_sin_entregar': return dias >= 7 ? 'alta' : 'media';
@@ -318,6 +320,27 @@ router.get('/', authUsuario, resolverOrg, async (req, res) => {
       }
 
       // ---- Compras ----
+      // Pedidos a proveedor: cada carga (un lote: mismo usuario, cliente y proveedor) es UN aviso mientras tenga productos "por pedir".
+      // Desaparece solo cuando se marcan como pedidos (o se cancelan); no hace falta ningún estado aparte.
+      if (activa('pedidosProveedor')) {
+        const pend = await db.collection('pedidos_proveedor').find(Object.assign({ estado: 'pendiente' }, filtroOrg(req))).sort({ createdAt: 1 }).limit(500).toArray();
+        const grupos = new Map();
+        for (const p of pend) {
+          const k = [p.proveedorId || p.proveedorNombre, p.creadoPorId, p.clienteId || p.clienteNombre || '', new Date(p.createdAt).getTime()].map(String).join('|');
+          if (!grupos.has(k)) grupos.set(k, []);
+          grupos.get(k).push(p);
+        }
+        for (const [k, lista] of grupos) {
+          const p0 = lista[0];
+          const prods = lista.map(p => `${p.productoNombre} (${p.cantidad} ${p.unidad === 'm2' ? 'm²' : 'u.'})`);
+          items.push({
+            tipo: 'pedido_proveedor', id: k,
+            titulo: `Pedido a ${p0.proveedorNombre || 'proveedor'} — ${lista.length} producto${lista.length === 1 ? '' : 's'}`,
+            subtitulo: `${p0.creadoPorNombre || 'Un usuario'} lo cargó${p0.clienteNombre ? ' para ' + p0.clienteNombre : ''}: ${prods.slice(0, 3).join(', ')}${prods.length > 3 ? ' y ' + (prods.length - 3) + ' más' : ''}`,
+            fecha: p0.createdAt, etiquetaFecha: 'Cargado el'
+          });
+        }
+      }
       if (activa('ordenesSinRecibir')) {
         const limite = new Date(Date.now() - 7 * MS_DIA);
         const ordenes = await db.collection('ordenes_compra')

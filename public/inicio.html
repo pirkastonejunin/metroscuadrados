@@ -1296,7 +1296,7 @@ function toggleNotifPanel(){
   if (abriendo) renderNotifPanel();
 }
 // Avisos agrupados por módulo (16/11/2026, pedido de Mato): cada grupo con su título y cantidad, en un orden fijo.
-const NOTIF_GRUPOS = [['Comercial · CRM y visitas',['crm','crm_sin_decidir','meta_token','visita']],['Ventas',['venta_sin_entregar','venta_sin_cobrar']],['Compras',['orden_compra','compra_por_pagar']],['Tesorería',['cheque_vencido','cheque_por_vencer','caja_sin_cerrar']],['Stock',['stock_bajo']],['Obras',['obra']],['Recordatorios',['recordatorio']]];
+const NOTIF_GRUPOS = [['Comercial · CRM y visitas',['crm','crm_sin_decidir','meta_token','visita']],['Ventas',['venta_sin_entregar','venta_sin_cobrar']],['Compras',['pedido_proveedor','orden_compra','compra_por_pagar']],['Tesorería',['cheque_vencido','cheque_por_vencer','caja_sin_cerrar']],['Stock',['stock_bajo']],['Obras',['obra']],['Recordatorios',['recordatorio']]];
 function notifAgrupadas(items, htmlItem){
   const usados = new Set(); let out = '';
   const bloque = (titulo, lista) => { if (!lista.length) return; out += `<div class="notif-grupo" style="padding:6px 14px;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);background:var(--bg);border-bottom:1px solid var(--border)">${notifEscapeHtml(titulo)} · ${lista.length}</div>` + lista.map(htmlItem).join(''); };
@@ -1320,6 +1320,7 @@ function irANotificacion(tipo, id){
   else if (tipo === 'obra') location.href = '/admin-obras.html?abrir=obra-' + id;
   else if (tipo === 'cheque_vencido' || tipo === 'cheque_por_vencer') location.href = '/admin-tesoreria.html?tab=cheques';
   else if (tipo === 'caja_sin_cerrar') { const p = String(id).split('|'); location.href = '/admin-tesoreria.html?tab=cajadiaria&dia=' + encodeURIComponent(p[0]) + '&caja=' + encodeURIComponent(p[1] || ''); }
+  else if (tipo === 'pedido_proveedor') location.href = '/admin-pedidos-proveedor.html';
   else if (tipo === 'orden_compra' || tipo === 'compra_por_pagar') location.href = '/admin-compras.html';
   else if (tipo === 'venta_sin_entregar' || tipo === 'venta_sin_cobrar') location.href = '/admin-ventas.html';
   else if (tipo === 'stock_bajo') location.href = '/admin-stock.html';

@@ -472,6 +472,7 @@
       if (tipo === 'obra') return '/admin-obras.html?abrir=obra-' + id;
       if (tipo === 'cheque_vencido' || tipo === 'cheque_por_vencer') return '/admin-tesoreria.html?tab=cheques';
       if (tipo === 'caja_sin_cerrar') { const p = String(id).split('|'); return '/admin-tesoreria.html?tab=cajadiaria&dia=' + encodeURIComponent(p[0]) + '&caja=' + encodeURIComponent(p[1] || ''); }
+      if (tipo === 'pedido_proveedor') return '/admin-pedidos-proveedor.html';
       if (tipo === 'orden_compra' || tipo === 'compra_por_pagar') return '/admin-compras.html';
       if (tipo === 'venta_sin_entregar' || tipo === 'venta_sin_cobrar') return '/admin-ventas.html';
       if (tipo === 'stock_bajo') return '/admin-stock.html';

@@ -11,7 +11,7 @@
     media: { rotulo: 'Media', color: '#d98324', fondo: 'rgba(217,131,36,.14)', orden: 1 },
     baja: { rotulo: 'Baja', color: '#2f855a', fondo: 'rgba(47,133,90,.13)', orden: 2 }
   };
-  const GRUPOS = [['Recordatorios', ['recordatorio']], ['Comercial · CRM y visitas', ['crm', 'crm_sin_decidir', 'meta_token', 'visita']], ['Ventas', ['venta_sin_entregar', 'venta_sin_cobrar']], ['Compras', ['orden_compra', 'compra_por_pagar']], ['Tesorería', ['cheque_vencido', 'cheque_por_vencer', 'caja_sin_cerrar']], ['Stock', ['stock_bajo']], ['Obras', ['obra']]];
+  const GRUPOS = [['Recordatorios', ['recordatorio']], ['Comercial · CRM y visitas', ['crm', 'crm_sin_decidir', 'meta_token', 'visita']], ['Ventas', ['venta_sin_entregar', 'venta_sin_cobrar']], ['Compras', ['pedido_proveedor', 'orden_compra', 'compra_por_pagar']], ['Tesorería', ['cheque_vencido', 'cheque_por_vencer', 'caja_sin_cerrar']], ['Stock', ['stock_bajo']], ['Obras', ['obra']]];
   const moduloDe = t => { const g = GRUPOS.find(x => x[1].indexOf(t) >= 0); return g ? g[0] : 'Otros'; };
   const CLAVE_AGRUPAR = 'pn_bandeja_agrupar';
   const esc = x => String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,6 +28,7 @@
     if (tipo === 'obra') return '/admin-obras.html?abrir=obra-' + id;
     if (tipo === 'cheque_vencido' || tipo === 'cheque_por_vencer') return '/admin-tesoreria.html?tab=cheques';
     if (tipo === 'caja_sin_cerrar') { const p = String(id).split('|'); return '/admin-tesoreria.html?tab=cajadiaria&dia=' + encodeURIComponent(p[0]) + '&caja=' + encodeURIComponent(p[1] || ''); }
+    if (tipo === 'pedido_proveedor') return '/admin-pedidos-proveedor.html';
     if (tipo === 'orden_compra') return '/admin-compras.html?abrirOrden=' + encodeURIComponent(id);
     if (tipo === 'compra_por_pagar') return '/admin-compras.html?abrir=' + encodeURIComponent(id);
     if (tipo === 'venta_sin_entregar') return '/admin-ventas.html?abrir=' + encodeURIComponent(id) + '&entregar=1';
