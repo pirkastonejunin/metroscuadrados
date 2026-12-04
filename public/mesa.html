@@ -690,6 +690,7 @@ function novedades(items){
 document.addEventListener('click', audioListo, {once:true}); document.addEventListener('keydown', audioListo, {once:true});
 { pintarSnd(); const b = $('snd'); if (b) b.onclick = () => { SND_ON = !SND_ON; try{ localStorage.setItem('crm_sonido', SND_ON?'1':'0'); }catch(e){} pintarSnd(); if (SND_ON){ audioListo(); sonar('msg'); } }; }
 // Con la pestaña en segundo plano no se redibuja, pero se sigue revisando para avisar con el sonido.
+function avisoNov(on){ let b = $('nov'); if (!b){ b = document.createElement('button'); b.id = 'nov'; b.className = 'btn'; b.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:10003;background:var(--accent);color:#fff;border:0;border-radius:99px;padding:9px 18px;font-weight:800;box-shadow:0 8px 24px rgba(0,0,0,.3)'; b.textContent = '🔔 Llegaron novedades · tocá para actualizar'; b.onclick = async () => { b.hidden = true; await cargar({forzar:true}); }; document.body.appendChild(b); } b.hidden = !on; }
 async function sondear(){ try{ const d = await api('/api/mesa?cerradas=1', {headers:H()}); ITEMS = soloVista(d.items); novedades(ITEMS); }catch(e){} }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) cargar(); });
 
@@ -1008,10 +1009,10 @@ document.addEventListener('keydown', e => { if (e.key==='Escape' && !$('caj').hi
   setInterval(async () => { try{
     const d = await api('/api/mesa/pulso', {headers:H()});
     if (PULSO === null){ PULSO = d.t; return; } if (d.t === PULSO) return;
-    if (document.hidden || VISTA === 'resumen'){ await sondear(); PULSO = d.t; return; }
-    const ae = document.activeElement;
-    if (Date.now() - ULT_SCROLL < 8000 || decOpen || (ae && ae.closest && ae.closest('.gads')) || (ae && ae.id==='txt' && ae.value)) return; // se reintenta en el próximo pulso
-    await cargar(); PULSO = d.t;
+    const ae = document.activeElement, borrador = decOpen || (ae && ae.closest && ae.closest('.gads')) || (ae && ae.id==='txt' && ae.value);
+    if (VISTA === 'resumen' || (document.hidden && borrador)){ await sondear(); PULSO = d.t; return; }
+    if (!document.hidden && (Date.now() - ULT_SCROLL < 3000 || borrador)){ avisoNov(true); return; } // se reintenta en el próximo pulso; mientras tanto, aviso para actualizar a mano
+    await cargar(); PULSO = d.t; avisoNov(false);
   }catch(e){} }, 4000);
   setInterval(() => { if (!document.hidden && Date.now() - ULT_SCROLL < 8000) return; /* estás desplazándote: no se toca la pantalla */ if (document.hidden || VISTA === 'resumen') { sondear(); return; } /* en Resumen (gráficos) no se repinta solo: te devolvía arriba mientras leías */ if (!document.hidden && !decOpen && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('.gads')) && !(document.activeElement && document.activeElement.id==='txt' && document.activeElement.value)) cargar(); }, 20000);
 })();
