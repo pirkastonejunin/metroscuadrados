@@ -40,16 +40,52 @@
   .g2{display:grid;grid-template-columns:1fr 1fr;gap:10px} .g2 .full{grid-column:1/-1} @media(max-width:700px){.g2{grid-template-columns:1fr}.camp{grid-template-columns:minmax(0,1fr) repeat(3,50px)}.camp .hide{display:none}}
   label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px;font-weight:700}
   .hidden{display:none!important} details.imp summary{cursor:pointer;font-weight:800;font-size:14px;padding:14px;list-style:none} details.imp summary::-webkit-details-marker{display:none}
+
+  /* ===== Rediseño mobile-first ===== */
+  .hero{background:linear-gradient(135deg,#7c3aed 0%,#a855f7 45%,#ff5a36 120%);padding:18px 20px}
+  .hero h1{font-size:22px} .hero .sal{font-size:13.5px;opacity:.95;margin-top:3px}
+  .prog{height:10px;background:rgba(255,255,255,.28);border-radius:99px;overflow:hidden;margin-top:12px;min-width:200px} .prog i{display:block;height:100%;background:#fff;border-radius:99px;transition:width .4s}
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+  .kpi{border-radius:16px;position:relative;overflow:hidden} .kpi:nth-child(1){background:#ede9fe} .kpi:nth-child(2){background:#ffe7de} .kpi:nth-child(3){background:#dff3ff} .kpi:nth-child(4){background:#fde2e2} .kpi:nth-child(5){background:#e1f5ea}
+  @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .kpi{background:var(--card)!important}}
+  .chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;-webkit-overflow-scrolling:touch} .chips button{flex:none;border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:99px;padding:8px 14px;font:700 13px "Manrope",sans-serif;cursor:pointer} .chips button.on{background:var(--violet);color:#fff;border-color:var(--violet)}
+  .sec-t{display:flex;align-items:center;gap:8px;margin:16px 2px 8px;font-weight:800;font-size:15px} .sec-t span.n{background:var(--card);border:1px solid var(--border);border-radius:99px;padding:1px 9px;font-size:12px;color:var(--muted)}
+  .tcard{background:var(--card);border:1px solid var(--border);border-left:6px solid var(--violet);border-radius:18px;padding:14px;margin-bottom:10px;box-shadow:var(--shadow);display:grid;gap:10px}
+  .tcard.venc{border-left-color:var(--danger)} .tcard.hoy{border-left-color:var(--accent)} .tcard.prox{border-left-color:#0ea5e9} .tcard.nuevo{border-left-color:var(--ok)}
+  .tcard .top{display:flex;gap:12px;align-items:center} .tcard .top b{font-size:16px;display:block} .tcard .av{width:46px;height:46px;flex:none;font-size:17px}
+  .tcard .nota{font-size:13.5px;color:var(--text);opacity:.85;line-height:1.35}
+  .tcard .botones{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .tb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:0;border-radius:14px;padding:11px 4px;font:800 12.5px "Manrope",sans-serif;cursor:pointer;text-decoration:none;min-height:54px} .tb span{font-size:20px;line-height:1}
+  .tb.ll{background:#dff3ff;color:#0369a1} .tb.wa{background:#d9fdd3;color:#15803d} .tb.ok{background:var(--violet);color:#fff} .tb.gris{background:var(--bg);color:var(--muted);border:1px solid var(--border)}
+  .tcard .mini2{display:flex;gap:8px;flex-wrap:wrap}
+  .fab{position:fixed;right:16px;bottom:84px;z-index:40;width:58px;height:58px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:30px;line-height:1;box-shadow:0 8px 22px -6px rgba(255,90,54,.7);cursor:pointer}
+  .opts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0} .opts button{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:14px;padding:14px 8px;font:800 14px "Manrope",sans-serif;cursor:pointer} .opts button:active{background:var(--accent-soft)}
+  .fest{text-align:center;padding:36px 16px} .fest span{font-size:54px;display:block}
+  @media(max-width:700px){
+    .wrap{padding:10px 10px 90px}
+    .tabs{position:fixed;left:0;right:0;bottom:0;z-index:45;display:grid;grid-template-columns:repeat(4,1fr);border-radius:18px 18px 0 0;border-width:1px 0 0;margin:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom));gap:2px}
+    .tabs button{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 2px;font-size:11.5px} .tabs button .ic{font-size:21px}
+    .row{grid-template-columns:44px minmax(0,1fr)} .row .acc{grid-column:1/-1;justify-content:stretch} .row .acc>*{flex:1}
+    .filtros select{flex:1;min-width:0}
+    .modal{align-items:flex-end;padding:0} .modal .card{border-radius:22px 22px 0 0;margin:0;max-height:92vh;overflow:auto}
+    input[type=text],input[type=date],input[type=datetime-local],select,textarea{font-size:16px;padding:12px}
+    .kpis{display:flex;overflow-x:auto;gap:8px;margin:10px 0;-webkit-overflow-scrolling:touch} .kpi{flex:none;min-width:118px;padding:9px 12px} .kpi b{font-size:20px} .kpi i{font-size:15px} .kpi span{font-size:11px}
+    .fab{bottom:78px;width:52px;height:52px;font-size:28px;opacity:.95} #v-d .tcard{margin-right:0} .tcard .botones{padding-right:0}
+    .hero{border-radius:20px}
+  }
 </style>
 </head>
 <body><div class="wrap">
-<div class="hero"><div><h1>CRM</h1><p>Todo el recorrido del cliente: lo que entra por WhatsApp y anuncios, lo que decidís seguir, y cuánto termina comprando cada campaña.</p></div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="b" onclick="nuevaOp()">+ Nueva oportunidad</button><button class="b" onclick="sync(false)">↻ Sincronizar Azuite</button><button class="b sec" onclick="importarHistorico()">⬆ Importar histórico (Excel)</button></div></div>
+<div class="hero"><div style="flex:1;min-width:220px"><h1>CRM</h1><div class="sal" id="sal">Tus clientes de hoy</div><div class="prog"><i id="progBar" style="width:0%"></i></div><div class="sal" id="progTxt" style="font-size:12px;margin-top:5px"></div></div>
+  <details class="mas"><summary class="b" style="list-style:none;display:inline-block;border-radius:10px;padding:9px 14px;font:700 13px Manrope,sans-serif;cursor:pointer;background:rgba(255,255,255,.22)">⋯ Más</summary>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="b" onclick="sync(false)">↻ Sincronizar Azuite</button><button class="b" onclick="importarHistorico()">⬆ Importar histórico</button></div></details></div>
 <div id="msg" class="err"></div><div id="azRes" class="muted"></div>
 <div class="kpis" id="kpis"></div>
-<div class="tabs" id="tabs"><button data-t="e" class="on">📥 Entrantes</button><button data-t="o">🎯 Oportunidades</button><button data-t="c">📣 Campañas</button></div>
+<div class="tabs" id="tabs"><button data-t="d" class="on"><span class="ic">☀️</span>Mi día</button><button data-t="e"><span class="ic">📥</span>Entrantes</button><button data-t="o"><span class="ic">🎯</span>Oportunid.</button><button data-t="c"><span class="ic">📣</span>Campañas</button></div>
 
-<div id="v-e">
+<div id="v-d"><div class="chips" id="dChips"></div><div id="dLista"></div></div>
+
+<div id="v-e" class="hidden">
   <div class="card"><div class="filtros">
     <input type="text" id="q" placeholder="🔎 Buscar nombre, teléfono, tema…" oninput="deb(cargarE)">
     <select id="fEstado" onchange="cargarE()"><option value="">Todos los estados</option></select>
@@ -80,6 +116,7 @@
 </div>
 </div>
 
+<button class="fab" onclick="nuevaOp()" title="Nueva oportunidad">+</button>
 <div class="modal" id="modal"><div class="card"><div class="hdr"><b id="mTit"></b><button class="b sec mini" onclick="cerrar()">Cerrar</button></div><div class="pad" id="mBody"></div></div></div>
 
 <script>
@@ -99,8 +136,8 @@ const money = (n, m) => (m==='USD'?'US$ ':'$ ') + Number(n||0).toLocaleString('e
 function err(e){ $('msg').textContent = e && e.message || e || ''; }
 async function api(url, opt){ const r = await fetch(url, opt); const raw = await r.text(); let d = {}; try{ d = JSON.parse(raw); }catch(e){} if (!r.ok) throw new Error(d.error || ('Error ' + r.status + (d.error ? '' : ' (' + (raw.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,120) || 'sin detalle') + ')'))); return d; }
 let tm; function deb(f){ clearTimeout(tm); tm = setTimeout(f, 300); }
-function tab(t){ ['e','o','c'].forEach(x=>$('v-'+x).classList.toggle('hidden', x!==t)); document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on', b.dataset.t===t)); err(''); if (t==='o') cargarO(); if (t==='c') cargarC(); }
-$('tabs').onclick = e => { if (e.target.dataset.t) tab(e.target.dataset.t); };
+function tab(t){ ['d','e','o','c'].forEach(x=>$('v-'+x).classList.toggle('hidden', x!==t)); document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on', b.dataset.t===t)); err(''); if (t==='d') cargarD(); if (t==='e') cargarE(); if (t==='o') cargarO(); if (t==='c') cargarC(); }
+$('tabs').onclick = e => { if (e.target.closest('button')) tab(e.target.closest('button').dataset.t); };
 function cerrar(){ $('modal').classList.remove('on'); }
 function modal(tit, html){ $('mTit').textContent = tit; $('mBody').innerHTML = html; $('modal').classList.add('on'); }
 
@@ -111,7 +148,7 @@ async function init(){
   $('fEstado').innerHTML += ESTADOS.map(e=>`<option>${e}</option>`).join('');
   $('oVend').innerHTML += VEND.map(v=>`<option value="${v._id}">${esc(v.nombre)}</option>`).join('');
   $('orgId').innerHTML = /^[0-9a-f]{24}$/i.test(ORG) ? 'Id de la sucursal elegida arriba (para <b>AZUITE_ORG_ID</b>): <b style="user-select:all">'+ORG+'</b>' : 'Elegí una sucursal en la barra de arriba (no "todas") para ver su id.';
-  await kpis(); await cargarE();
+  await kpis(); saludo(); await cargarD();
   const ab = new URLSearchParams(location.search).get('abrir'); if (ab){ history.replaceState(null,'',location.pathname); tab('o'); abrirOp(ab.replace(/^crm-/,'')); }
 }
 async function kpis(){
@@ -122,6 +159,64 @@ async function kpis(){
     const sel = $('fCamp'), cur = sel.value; sel.innerHTML = '<option value="">Toda campaña</option>' + r.porCampana.map(x=>`<option>${esc(x.nombre)}</option>`).join(''); sel.value = cur;
   }catch(e){ err(e); }
 }
+
+
+// ---- Mi día ----
+let DV = localStorage.getItem('crm_vend') || '', DOPS = [], DLEADS = [];
+const hoy0 = () => { const d = new Date(); d.setHours(0,0,0,0); return d; };
+const claveHoy = () => 'crm_hechas_' + new Date().toISOString().slice(0,10);
+const hechasHoy = () => +(localStorage.getItem(claveHoy())||0);
+function saludo(){ const h = new Date().getHours(); $('sal').textContent = (h<12?'☀️ Buen día':h<20?'🌤️ Buenas tardes':'🌙 Buenas noches') + '. Mirá lo que toca hoy.'; }
+function progreso(pend){ const h = hechasHoy(), tot = h + pend; $('progBar').style.width = (tot?Math.round(h*100/tot):0)+'%'; $('progTxt').textContent = h ? `¡${h} hecha${h>1?'s':''} hoy! Te quedan ${pend}.` : (pend?`Tenés ${pend} para hacer hoy.`:'Nada pendiente 🎉'); }
+function telLimpio(t){ let n = String(t||'').replace(/\D/g,''); if (!n) return ''; if (n.startsWith('00')) n = n.slice(2); if (!n.startsWith('54')) n = '54' + n.replace(/^0/,'').replace(/^(\d{2,4})15/,'$1'); if (n.startsWith('54') && !n.startsWith('549')) n = '549' + n.slice(2); return n; }
+async function cargarD(){
+  try{
+    const p = new URLSearchParams({estado:'activa'}); if (DV) p.set('vendedorId', DV);
+    const [ops, leads] = await Promise.all([api('/api/crm?'+p,{headers:H()}), api('/api/leads?estado=Nuevo&limit=30',{headers:H()}).catch(()=>({items:[]}))]);
+    DOPS = ops; DLEADS = (leads.items||[]).filter(l=>!l.oportunidadId);
+    $('dChips').innerHTML = `<button class="${DV?'':'on'}" onclick="selDV('')">Todos</button>` + VEND.map(v=>`<button class="${DV===v._id?'on':''}" onclick="selDV('${v._id}')">${esc(v.nombre)}</button>`).join('');
+    const h0 = hoy0().getTime(), h1 = h0 + 86400000, h2 = h0 + 8*86400000;
+    const f = o => o.proximaAccion ? new Date(o.proximaAccion.fecha).getTime() : null;
+    const venc = DOPS.filter(o=>f(o)!==null && f(o)<h0), hoy = DOPS.filter(o=>f(o)!==null && f(o)>=h0 && f(o)<h1), prox = DOPS.filter(o=>f(o)!==null && f(o)>=h1 && f(o)<h2), sin = DOPS.filter(o=>f(o)===null);
+    const sec = (tit, cls, arr, fn) => arr.length ? `<div class="sec-t">${tit} <span class="n">${arr.length}</span></div>` + arr.map(fn).join('') : '';
+    let html = sec('🆕 Escribieron y nadie los atendió','nuevo', DLEADS, tLead) + sec('🔥 Vencidas','venc', venc, o=>tOp(o,'venc')) + sec('📅 Para hoy','hoy', hoy, o=>tOp(o,'hoy')) + sec('🗓️ Esta semana','prox', prox, o=>tOp(o,'prox')) + sec('💤 Sin próxima acción — ponele fecha','', sin.slice(0,30), o=>tOp(o,''));
+    if (!html) html = '<div class="fest"><span>🎉</span><b>¡Todo al día!</b><div class="muted">No tenés nada pendiente. Tocá el + para cargar un cliente nuevo.</div></div>';
+    $('dLista').innerHTML = html;
+    progreso(venc.length + hoy.length + DLEADS.length);
+  }catch(e){ err(e); }
+}
+function selDV(id){ DV = id; try{ localStorage.setItem('crm_vend', id); }catch(e){} cargarD(); }
+function botonesContacto(tel, nom){ const t = String(tel||'').replace(/[^\d+]/g,''), w = telLimpio(tel);
+  return (t?`<a class="tb ll" href="tel:${esc(t)}"><span>📞</span>Llamar</a>`:'<span class="tb gris"><span>📞</span>Sin tel.</span>') + (w?`<a class="tb wa" target="_blank" rel="noopener" href="https://wa.me/${w}"><span>💬</span>WhatsApp</a>`:'<span class="tb gris"><span>💬</span>Sin tel.</span>'); }
+function tLead(l){ const n = l.nombre||('+'+l.telefono);
+  return `<div class="tcard nuevo"><div class="top"><div class="av" style="background:${color(n)}">${esc(ini(n))}</div><div style="min-width:0"><b>${esc(n)}</b><span class="muted">${l.fuente==='Meta Ads'?'📣 '+esc(l.campana||'Meta Ads'):esc(l.fuente||'Directo')}</span></div></div>
+   <div class="nota">${esc((l.resumen||'Sin resumen').slice(0,160))}</div>
+   <div class="botones">${botonesContacto(l.telefono,n)}<button class="tb ok" onclick="aOportunidad('${l._id}','${esc(n).replace(/'/g,'')}')"><span>🎯</span>Seguir</button></div></div>`; }
+function cuando(o){ const pa = o.proximaAccion; if (!pa) return '<span class="pill">Sin fecha</span>'; const d = new Date(pa.fecha), dif = Math.round((d - hoy0())/86400000);
+  const t = dif<0?`Hace ${-dif} día${dif<-1?'s':''}`:dif===0?'Hoy':dif===1?'Mañana':d.toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'short'});
+  return `<span class="pill ${dif<0?'venc':dif===0?'ads':'op'}">${dif<0?'⚠ ':'📅 '}${t} · ${TIPOS[pa.tipo]||pa.tipo}</span>`; }
+function tOp(o, cls){ const n = o.cliente.nombre, pa = o.proximaAccion;
+  return `<div class="tcard ${cls}"><div class="top"><div class="av" style="background:${color(n)}">${esc(ini(n))}</div><div style="min-width:0"><b>${esc(n)}</b><div class="mini2">${cuando(o)}${o.vendedorNombre&&!DV?`<span class="muted">👤 ${esc(o.vendedorNombre)}</span>`:''}</div></div></div>
+   ${(pa&&pa.nota)||o.notas?`<div class="nota">${esc((pa&&pa.nota)||String(o.notas).split('\n')[0]).slice(0,160)}</div>`:''}
+   <div class="botones">${botonesContacto(o.cliente.telefono,n)}<button class="tb ok" onclick="hecho('${o._id}')"><span>✅</span>Hecho</button></div>
+   <div class="mini2"><button class="b sec mini" onclick="abrirOp('${o._id}')">Ver ficha</button><button class="b sec mini" onclick="posponer('${o._id}',1)">Mañana</button><button class="b sec mini" onclick="posponer('${o._id}',7)">+1 semana</button></div></div>`; }
+function fechaMas(dias){ const d = new Date(); d.setDate(d.getDate()+dias); return d.toISOString().slice(0,10).length ? [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-') : ''; }
+async function posponer(id, dias){ const o = DOPS.find(x=>x._id===id); if (!o) return; const pa = o.proximaAccion||{};
+  try{ await api('/api/crm/'+id, {method:'PUT', headers:H(J), body:JSON.stringify({proximaAccion:{fecha:fechaMas(dias), tipo:pa.tipo||'rellamar', nota:pa.nota||''}})}); cargarD(); kpis(); }catch(e){ err(e); } }
+function hecho(id){ const o = DOPS.find(x=>x._id===id); if (!o) return;
+  modal('✅ ¿Cómo te fue con ' + o.cliente.nombre + '?', `<div class="muted">Anotá qué pasó (opcional) y elegí cuándo seguís:</div>
+   <textarea id="hN" rows="2" placeholder="Ej: Le mandé el presupuesto, lo mira con la esposa" style="margin-top:8px"></textarea>
+   <div class="opts"><button onclick="cerrarHecho('${id}',1)">Mañana</button><button onclick="cerrarHecho('${id}',3)">En 3 días</button><button onclick="cerrarHecho('${id}',7)">En 1 semana</button><button onclick="cerrarHecho('${id}',15)">En 15 días</button></div>
+   <div class="g2"><div><label>Otra fecha</label><input type="date" id="hF"></div><div style="align-self:end"><button class="b" style="width:100%" onclick="cerrarHecho('${id}',0)">Guardar</button></div></div>
+   <div class="err" id="hErr"></div>
+   <div style="margin-top:10px"><button class="b sec mini" onclick="cerrarHecho('${id}',-1)">Sin próxima acción</button></div>`); }
+async function cerrarHecho(id, dias){ const o = DOPS.find(x=>x._id===id); if (!o) return; const pa = o.proximaAccion||{};
+  let fecha = null; if (dias>0) fecha = fechaMas(dias); else if (dias===0){ fecha = $('hF').value; if (!fecha){ $('hErr').textContent = 'Elegí una fecha.'; return; } }
+  const txt = $('hN').value.trim(); const stamp = new Date().toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit'});
+  const notas = (txt ? stamp + ': ' + txt + '\n' : stamp + ': contacto realizado\n') + (o.notas||'');
+  try{ await api('/api/crm/'+id, {method:'PUT', headers:H(J), body:JSON.stringify({notas, proximaAccion: fecha ? {fecha, tipo: pa.tipo||'rellamar', nota:''} : null})});
+    try{ localStorage.setItem(claveHoy(), hechasHoy()+1); }catch(e){}
+    cerrar(); cargarD(); kpis(); }catch(e){ if ($('hErr')) $('hErr').textContent = e.message; else err(e); } }
 
 // ---- Entrantes ----
 async function cargarE(){
@@ -145,7 +240,7 @@ function aOportunidad(id, nombre){
     <div class="g2"><div class="full"><label>Vendedor</label>${selVend('aoV')}</div></div><div style="margin-top:10px">${formPA(null,'ao')}</div><div class="err" id="aoErr"></div>
     <div style="margin-top:12px"><button class="b" onclick="guardarAO('${id}')">Crear oportunidad</button></div>`);
 }
-async function guardarAO(id){ try{ const d = await api(`/api/leads/${id}/oportunidad`, {method:'POST', headers:H(J), body:JSON.stringify({vendedorId:$('aoV').value, proximaAccion:leerPA('ao')})}); cerrar(); await cargarE(); kpis(); err(''); $('azRes').textContent = 'Oportunidad #' + d.numero + ' creada.'; }catch(e){ $('aoErr').textContent = e.message; } }
+async function guardarAO(id){ try{ const d = await api(`/api/leads/${id}/oportunidad`, {method:'POST', headers:H(J), body:JSON.stringify({vendedorId:$('aoV').value, proximaAccion:leerPA('ao')})}); cerrar(); await cargarE(); cargarD(); kpis(); err(''); $('azRes').textContent = 'Oportunidad #' + d.numero + ' creada.'; }catch(e){ $('aoErr').textContent = e.message; } }
 
 // ---- Oportunidades ----
 async function cargarO(){
