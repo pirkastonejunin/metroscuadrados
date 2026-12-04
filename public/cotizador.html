@@ -877,7 +877,14 @@ $('#btnIrAConfigTipos').addEventListener('click', () => { cambiarTab('config'); 
 // ---------- Cargar tiendas ----------
 async function cargarTiendas(){
   const res = await fetch('/api/stores');
-  const tiendas = await res.json();
+  const tiendas = await res.json().catch(() => null);
+  if (!res.ok || !Array.isArray(tiendas)) {
+    // Antes esto dejaba la pantalla en blanco sin decir nada.
+    const aviso = (tiendas && tiendas.error) || ('No se pudo cargar la tienda (error ' + res.status + ').');
+    const cont = document.getElementById('cotWrap');
+    if (cont) cont.insertAdjacentHTML('afterbegin', '<div class="msg error" style="margin:16px">' + aviso + ' Avisale a un administrador.</div>');
+    return;
+  }
   const sel = $('#selTienda');
   sel.innerHTML = tiendas.map(t => '<option value="' + t.store_id + '">' + (t.domain || t.store_id) + '</option>').join('');
   if (tiendas.length){

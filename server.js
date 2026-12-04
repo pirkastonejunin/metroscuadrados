@@ -392,7 +392,8 @@ app.get('/admin/activar-script', authTN, async (req, res) => {
 
 // ---------- Lista de tiendas instaladas (se conserva por compatibilidad) ----------
 
-app.get('/api/stores', authTN, async (req, res) => {
+// Solo devuelve store_id y dominio. Lo piden también los usuarios que tienen únicamente el módulo Cotizador (si no, el cotizador les quedaba en blanco).
+app.get('/api/stores', [usuariosRouter.authUsuario, usuariosRouter.requiereAlgunModulo('productos', 'cotizador')], async (req, res) => {
   try {
     const stores = await listStores();
     res.json(stores);
