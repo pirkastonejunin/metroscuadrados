@@ -213,13 +213,47 @@ ul.l{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3
   .caj{grid-template-columns:1fr;overflow:auto}.cp.fi{border-left:0;border-top:1px solid var(--line);order:2}
   .cp:first-child{min-height:88vh}.resumen{justify-content:flex-start}.m{max-width:90%}
 }
+
+/* ===== Mi día + modo celular ===== */
+.dia{flex:1;min-height:0;overflow:auto;max-width:760px;width:100%;margin:0 auto;padding:0 2px 90px}
+.dhero{background:linear-gradient(135deg,#7c3aed 0%,#a855f7 50%,#ff5a36 130%);color:#fff;border-radius:20px;padding:16px 18px;box-shadow:var(--shadow)}
+.dhero h2{margin:0;font-size:20px;font-weight:800;letter-spacing:-.02em}.dhero p{margin:3px 0 0;font-size:13px;opacity:.95}
+.dprog{height:10px;background:rgba(255,255,255,.3);border-radius:99px;overflow:hidden;margin-top:12px}.dprog i{display:block;height:100%;background:#fff;border-radius:99px;transition:width .5s}
+.dsec{display:flex;align-items:center;gap:8px;margin:18px 2px 8px;font-weight:800;font-size:15px}.dsec .n{background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:1px 9px;font-size:12px;color:var(--mute)}
+.dc{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--cold);border-radius:18px;padding:14px;margin-bottom:10px;box-shadow:var(--shadow);display:grid;gap:10px}
+.dc.u{border-left-color:var(--hot)}.dc.v{border-left-color:var(--warm)}.dc.h{border-left-color:var(--accent)}
+.dc .t{display:flex;gap:12px;align-items:center}.dc .av{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:16px;flex:none}
+.dc .t b{font-size:16px;display:block}.dc .t small{color:var(--mute);font-weight:600;font-size:12.5px}
+.dc .u1{font-size:13.5px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;opacity:.9}
+.dc .bt{display:grid;grid-template-columns:2fr 1fr;gap:8px}
+.dbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:0;border-radius:14px;padding:11px 6px;min-height:54px;font:800 13px var(--sans);text-decoration:none;cursor:pointer}.dbtn span{font-size:20px;line-height:1}
+.dbtn.r{background:#d9fdd3;color:#15803d}.dbtn.l{background:#dff3ff;color:#0369a1}.dbtn.g{background:var(--panel2);color:var(--mute);border:1px solid var(--line)}
+.dfest{text-align:center;padding:40px 16px;color:var(--mute);font-weight:600}.dfest span{font-size:56px;display:block}
+.coltabs{display:none}
+@media (max-width:760px){
+  body{padding:8px 8px 0}
+  .top{gap:8px}.brand{font-size:17px}
+  .resumen{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;flex:none;width:100%}.resumen>*{flex:none}
+  #vistas{position:fixed;left:0;right:0;bottom:0;z-index:25;border-radius:18px 18px 0 0;border-width:1px 0 0;padding:6px 6px calc(6px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(5,1fr);gap:2px;box-shadow:0 -6px 20px -10px rgba(0,0,0,.25)}
+  #vistas button{display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 1px;font-size:10.5px}#vistas button .ic{font-size:20px}
+  #vistas button.on{background:var(--violet);color:#fff}
+  .app{padding-bottom:72px}
+  .embudo,.cierres{display:none!important}
+  .coltabs{display:flex;gap:6px;overflow-x:auto;flex:none;padding:2px 0}.coltabs button{flex:none;border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:8px 13px;font-weight:800;font-size:13px;color:var(--ink);display:flex;gap:6px;align-items:center}.coltabs button b{background:var(--panel2);border-radius:99px;padding:0 8px;font-size:12px}.coltabs button.on{background:var(--cc,var(--violet));color:#fff;border-color:transparent}.coltabs button.on b{background:rgba(255,255,255,.25);color:#fff}
+  .tablero{grid-auto-flow:row;grid-auto-columns:1fr;overflow:visible}
+  .tablero .colu{display:none}.tablero .colu.act{display:flex}
+  .colu .ch-sub{display:none}
+  .card{padding:12px;border-radius:16px}.card .who b{font-size:15px}
+  .dia{padding-bottom:20px}
+  .toast{bottom:84px}
+}
 </style>
 </head>
 <body>
 <div class="app">
   <header class="top">
     <div class="brand">CRM<small id="quien">Piedra Negra</small></div>
-    <div class="seg" id="vistas"><button data-v="tablero" class="on">Tablero</button><button data-v="lista">Lista</button><button data-v="resumen">Resumen</button><button data-v="bot">Bot de WhatsApp</button></div>
+    <div class="seg" id="vistas"><button data-v="dia"><span class="ic">☀️</span>Mi día</button><button data-v="tablero" class="on"><span class="ic">🗂️</span>Tablero</button><button data-v="lista"><span class="ic">📋</span>Lista</button><button data-v="resumen"><span class="ic">📊</span>Resumen</button><button data-v="bot"><span class="ic">🤖</span>Bot</button></div>
     <div class="resumen" id="resumen"></div>
   </header>
   <div class="err" id="msg"></div>
@@ -233,6 +267,8 @@ ul.l{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3
     <span class="sp"></span><span class="tip" id="cant"></span><button class="chip" id="soloHoy">Solo Hoy</button><button class="chip" id="hist" title="Contactos importados del histórico, sin fecha de próxima acción" hidden>📚 Base histórica</button><button class="chip" id="snd" title="Sonido cuando entra un mensaje o un lead">🔔 Sonido</button><button class="btn sm" id="ej" hidden>Quitar ejemplos</button><a class="ghost" href="/crm.html" title="Vista clásica del CRM">Clásica</a>
   </div>
   <div class="embudo" id="embudo"></div>
+  <div class="coltabs" id="colTabs"></div>
+  <div class="dia" id="v-dia" hidden></div>
   <div class="tablero" id="tab"></div>
   <div class="tabla" id="v-lista" hidden><table><thead><tr><th>Cliente</th><th>Producto</th><th>Campaña</th><th>Temp.</th><th>Etapa</th><th>Columna</th><th>Asesor</th><th>Aviso</th><th class="n">Presupuesto</th><th>Actividad</th></tr></thead><tbody id="tBody"></tbody></table></div>
   <div class="res" id="v-res" hidden></div>
@@ -275,7 +311,7 @@ const COLS = [
 const ETAPAS = [{k:'nuevo',n:'Nuevo'},{k:'conversando',n:'En conversación'},{k:'presupuesto',n:'Presupuesto enviado'},{k:'cerrando',n:'Por cerrar'}];
 const ETN = Object.fromEntries(ETAPAS.map(e=>[e.k,e.n]));
 
-let PREV = {}, FIRMA_ITEMS = '', ULT_SCROLL = 0, ETF = '', ITEMS = [], HISTN = 0, HIST = false, YO = {id:'',nombre:''}, MOTIVOS = [], MOTIVOS_CONS = ['dirección','horario','ya compró','información general','otro'], F = 'mias', VISTA = 'tablero', sel = null, MSGS = [], VENT = null, PLANT = [], FILE = null, dragId = null, pend = null, decOpen = false;
+let COLM = 'hoy', PREV = {}, FIRMA_ITEMS = '', ULT_SCROLL = 0, ETF = '', ITEMS = [], HISTN = 0, HIST = false, YO = {id:'',nombre:''}, MOTIVOS = [], MOTIVOS_CONS = ['dirección','horario','ya compró','información general','otro'], F = 'mias', VISTA = 'tablero', sel = null, MSGS = [], VENT = null, PLANT = [], FILE = null, dragId = null, pend = null, decOpen = false;
 const TOC = new Set(); // conversaciones donde escribí en esta sesión: al salir hay que decidir qué sigue
 // Contactos del histórico importado (Pirka) sin fecha puesta a propósito: no ensucian el tablero, se trabajan en la vista "Base histórica".
 function soloVista(todos){ HISTN = todos.filter(l=>l.historica && !l.cierre).length; const b=$('hist'); if(b){ b.textContent='📚 Base histórica ('+HISTN+')'; b.hidden = !HISTN && !HIST; } return todos.filter(l=>HIST ? l.historica : !l.historica); }
@@ -313,7 +349,9 @@ function pintar(){
     const vacio = e.k==='hoy' ? '<div class="vacioc"><big>✅</big>Hoy está vacío.<br>No queda nada por resolver.</div>' : '<div class="vacioc">Nada acá</div>';
     return `<section class="colu" data-e="${e.k}"><div class="ch"><span class="ico">${e.i}</span><h2>${e.n}</h2><span class="n">${c.length}</span><span class="v">${tot?money(tot):''}</span></div><div class="ch-sub" title="${e.sub}">${e.sub}</div><div class="cards">${c.map(tarjeta).join('')||vacio}</div></section>`;
   }).join('');
-  document.querySelectorAll('#tab .colu').forEach(c => { const cc = c.querySelector('.cards'); if (cc && SC[c.dataset.e]) cc.scrollTop = SC[c.dataset.e]; }); $('tab').scrollLeft = SX;
+  document.querySelectorAll('#tab .colu').forEach(c => { c.classList.toggle('act', c.dataset.e===COLM); const cc = c.querySelector('.cards'); if (cc && SC[c.dataset.e]) cc.scrollTop = SC[c.dataset.e]; }); $('tab').scrollLeft = SX;
+  $('colTabs').innerHTML = COLS.map(e=>`<button data-c="${e.k}" class="${e.k===COLM?'on':''}" style="--cc:${({hoy:'var(--accent)',esperando:'var(--cold)',seguimiento:'var(--warm)',presupuesto:'var(--violet)',cerrando:'var(--ok)'})[e.k]}">${e.i} ${e.n}<b>${L.filter(l=>l.columna===e.k&&!l.cierre).length}</b></button>`).join('');
+  if (VISTA==='dia') pintarDia();
   pintarEmbudo();
   const a = ITEMS.filter(l=>!l.cierre), s24n = a.filter(l=>l.sin24).length, h = a.filter(l=>l.columna==='hoy').length, ve = a.filter(l=>l.columna==='hoy'&&l.prox&&l.prox.dias<0).length, sd = a.filter(l=>l.sinDec).length;
   $('resumen').innerHTML = `<div class="stat ${h?'al':'okk'}"><b>${h}</b><span>${h?'por resolver hoy':'Hoy al día'}</span></div>${ve?`<div class="stat al"><b>${ve}</b><span>vencidas</span></div>`:''}${sd?`<div class="stat al"><b>${sd}</b><span>sin decidir</span></div>`:''}${s24n?`<div class="stat al" title="Consultas con 24 h o más sin decisión"><b>${s24n}</b><span>+24 h sin decidir</span></div>`:''}<div class="stat"><b>${money(a.reduce((x,l)=>x+(l.valor||0),0))}</b><span>en presupuestos</span></div>`;
@@ -324,6 +362,29 @@ function pintar(){
   if (VISTA==='lista') pintarLista();
   if (VISTA==='resumen') pintarResumen();
 }
+
+/* ---- Mi día: lista simple de a quién atender hoy ---- */
+function tarjetaDia(l, cls){
+  const [t,c] = aviso(l), d = String(l.tel||'').replace(/\D/g,''), tel = d ? (d.length>=11 ? '+'+d : d) : '';
+  return `<div class="dc ${cls}"><div class="t"><span class="av" style="background:${colorDe(l.nombre)}">${esc(iniciales(l.nombre))}</span><div style="min-width:0"><b>${esc(l.nombre)}</b><small>${esc(l.producto||'Sin producto definido')}</small></div></div>
+   ${l.ultimo||l.resumen?`<div class="u1">${esc(l.ultimo?l.ultimo.texto:l.resumen)}</div>`:''}
+   <div class="r3" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="tag ${c}">${esc(t)}</span>${l.sinLeer?`<span class="unread">${l.sinLeer}</span>`:''}<span class="tmp ${l.temperatura}">${l.temperatura==='caliente'?'Caliente':l.temperatura==='tibio'?'Tibio':'Frío'}</span></div>
+   <div class="bt"><button class="dbtn r" data-ab="${esc(l.id)}"><span>💬</span>Responder</button>${tel?`<a class="dbtn l" href="tel:${esc(tel)}"><span>📞</span>Llamar</a>`:'<span class="dbtn g"><span>📞</span>Sin tel.</span>'}</div></div>`;
+}
+function pintarDia(){
+  const ab = ITEMS.filter(l=>!l.cierre && mio(l) && l.columna==='hoy').sort((a,b)=>orden(a)-orden(b));
+  const ya = new Set(), esp = ab.filter(l=>l.esperaCliente||l.sinDec), venc = ab.filter(l=>!esp.includes(l) && l.prox && l.prox.dias<0), resto = ab.filter(l=>!esp.includes(l) && !venc.includes(l));
+  const LIM = 25, sec = (tit, cls, arr) => arr.length ? `<div class="dsec">${tit}<span class="n">${arr.length}</span></div>` + arr.slice(0,LIM).map(l=>tarjetaDia(l,cls)).join('') + (arr.length>LIM?`<div class="tip" style="text-align:center;margin:6px">Mostrando las ${LIM} primeras de ${arr.length}. Al resolverlas aparecen las siguientes.</div>`:'') : '';
+  // progreso del día: el máximo de pendientes que hubo hoy vs. las que quedan
+  const k = 'mesa_dia_' + diaAR(Date.now()); let mx = 0; try{ mx = +(localStorage.getItem(k)||0); if (ab.length>mx){ mx = ab.length; localStorage.setItem(k, mx); } }catch(e){ mx = Math.max(mx, ab.length); }
+  const hechas = Math.max(0, mx - ab.length), pc = mx ? Math.round(hechas*100/mx) : 100, h = new Date().getHours();
+  const saludo = (h<12?'☀️ Buen día':h<20?'🌤️ Buenas tardes':'🌙 Buenas noches') + (YO.nombre?', '+String(YO.nombre).split(' ')[0]:'');
+  $('v-dia').innerHTML = `<div class="dhero"><h2>${esc(saludo)}</h2><p>${ab.length ? (hechas?`¡Ya resolviste ${hechas}! Te quedan ${ab.length}.`:`Tenés ${ab.length} para atender hoy.`) : '¡Hoy está al día! 🎉'}</p><div class="dprog"><i style="width:${pc}%"></i></div></div>`
+   + sec('🔥 Esperan tu respuesta','u',esp) + sec('⏰ Vencidos','v',venc) + sec('📥 Para hoy','h',resto)
+   + (ab.length ? '' : '<div class="dfest"><span>✅</span>No queda nada por resolver.<br>Cuando entre un mensaje nuevo aparece acá.</div>');
+}
+$('v-dia').onclick = e => { const b = e.target.closest('[data-ab]'); if (b) abrir(b.dataset.ab); };
+$('colTabs').onclick = e => { const b = e.target.closest('button[data-c]'); if (b){ COLM = b.dataset.c; pintar(); } };
 function pintarEmbudo(){
   const base = ITEMS.filter(l=>(F==='todas'||mio(l))), ab = base.filter(l=>!l.cierre);
   const mes = new Date(Date.now()-3*3600000).toISOString().slice(0,7);
@@ -916,7 +977,9 @@ document.querySelectorAll('.zona').forEach(z=>{
 /* ---- vistas y filtros ---- */
 function setV(v){
   VISTA = v; document.querySelectorAll('#vistas button').forEach(b=>b.classList.toggle('on', b.dataset.v===v));
-  $('tab').hidden = v!=='tablero'; $('embudo').hidden = v==='bot'||v==='resumen'; $('v-res').hidden = v!=='resumen'; $('cierres').hidden = v!=='tablero'; $('v-lista').hidden = v!=='lista'; $('barra').hidden = v==='bot'; $('bot').hidden = v!=='bot';
+  $('tab').hidden = v!=='tablero'; $('colTabs').hidden = v!=='tablero'; $('v-dia').hidden = v!=='dia'; $('embudo').hidden = v==='bot'||v==='resumen'||v==='dia'; $('v-res').hidden = v!=='resumen'; $('cierres').hidden = v!=='tablero'; $('v-lista').hidden = v!=='lista'; $('barra').hidden = v==='bot'||v==='dia'; $('bot').hidden = v!=='bot';
+  if (v!=='bot'){ try{ localStorage.setItem('mesa_vista', v); }catch(e){} }
+  if (v==='dia') pintarDia();
   if (v==='bot' && !$('bot').src) $('bot').src = '/admin-bot.html?embed=1';
   if (v==='lista') pintarLista();
   if (v==='resumen'){ pintarResumen(); cargarCamps(); }
@@ -935,6 +998,7 @@ document.addEventListener('keydown', e => { if (e.key==='Escape' && !$('caj').hi
   if (!TOKEN){ err('Entrá primero al sistema con tu usuario.'); return; }
   try{ const me = await api('/api/usuarios/me', {headers:H()}); if (window.PiedraSidebar) PiedraSidebar.render(me, 'crm'); }catch(e){ err(e); return; }
   cargarResp();
+  { let v0 = ''; try{ v0 = localStorage.getItem('mesa_vista')||''; }catch(e){} if (!['dia','tablero'].includes(v0)) v0 = innerWidth<=760 ? 'dia' : 'tablero'; if (v0!=='tablero') setV(v0); }
   await cargar();
   { const q = new URLSearchParams(location.search).get('abrir'); if (q && ITEMS.some(i=>i.id===q)) abrir(q); } // enlace desde la campanita
   if (!ITEMS.length) $('tab').querySelector('[data-e=hoy] .cards').innerHTML = '<div class="vacioc"><big>💬</big>Todavía no hay conversaciones derivadas.<br>Cuando el bot pase una a un asesor, aparece acá.<br><br><button class="btn sm" id="cej">Cargar conversaciones de ejemplo</button></div>', $('cej').onclick = () => ejemplos(true);
