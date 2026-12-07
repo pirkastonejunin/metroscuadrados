@@ -66,7 +66,9 @@ async function medioDeCobro(db, v) {
       add('Tarjeta', [v.tarjetaEntidad, TARJETA_TIPO[v.tarjetaTipo] || v.tarjetaTipo].filter(Boolean).join(' '));
       if (Number(v.tarjetaCuotas) > 1) add('Cuotas', v.tarjetaCuotas);
       add('Lote', v.tarjetaLote); add('Cupón', v.tarjetaCupon); add('Cód. autorización', v.tarjetaCodigoAutorizacion); add('Plan', v.tarjetaPlanNombre);
-      if (Number(v.tarjetaRecargo) > 0) add('Recargo por financiación', money(v.tarjetaRecargo));
+      if (Number(v.tarjetaAjusteLista) > 0) add('Diferencia a Precio Lista', money(v.tarjetaAjusteLista));
+      if (Number(v.tarjetaRecargo) > 0) add(Number(v.tarjetaAjusteLista) > 0 ? 'Total recargo (diferencia + plan)' : 'Recargo por financiación', money(v.tarjetaRecargo));
+      if (v.tarjetaNotaDebitoNumero) add('Nota de Débito X Nº', v.tarjetaNotaDebitoNumero);
     }
   }
   return { tipo: v.tipoValor, etiqueta: LBL[v.tipoValor] || v.tipoValor || '—', monto: Number(v.monto) || 0, detalle: det };
