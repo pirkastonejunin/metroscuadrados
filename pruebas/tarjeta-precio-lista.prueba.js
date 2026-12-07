@@ -1,6 +1,6 @@
 // Cobro con tarjeta a Precio Lista (7/12/2026, pedido de Mato): plan obligatorio, diferencia a Precio Lista + recargo del plan
 // en una Nota de Débito X ya cobrada, recargo solo salteable por el Administrador, y comisiones sin recargos financieros.
-const assert = require('assert'); const { start } = require('./harness');
+const assert = require('assert'); const { start } = require('./harness'); const { ObjectId } = require('mongodb');
 (async () => {
   const h = await start(4173); const { db, api, ORG, ids } = h;
   const r2 = n => Math.round(n * 100) / 100;
@@ -42,7 +42,7 @@ const assert = require('assert'); const { start } = require('./harness');
   assert.equal(pago.tarjetaAjusteLista, 400); assert.equal(pago.tarjetaRecargoPlan, 240); assert.equal(pago.tarjetaRecargo, 640);
   assert.equal(pago.tarjetaTotalCobrado, 2640); assert.equal(pago.tarjetaIngresoNeto, r2(2640 - 132));
   assert.equal(r.data.saldoPendiente, 0, 'la venta queda saldada por su total, sin tocarla'); assert.equal(r.data.total, 2000);
-  const nd = await db.collection('ventas').findOne({ _id: pago.tarjetaNotaDebitoId });
+  const nd = await db.collection('ventas').findOne({ _id: new ObjectId(pago.tarjetaNotaDebitoId) });
   assert.ok(nd, 'se generó la nota de débito');
   assert.equal(nd.tipoComprobante, 'nota_debito'); assert.equal(nd.letra, 'X'); assert.equal(nd.total, 640); assert.equal(nd.saldoPendiente, 0); assert.equal(nd.recargoFinanciero, true);
   assert.equal(String(nd.comprobanteOrigenId), String(v1));
@@ -70,7 +70,7 @@ const assert = require('assert'); const { start } = require('./harness');
   const cobro = await db.collection('cuenta_corriente_movimientos').findOne({ ventaId: v1, origen: 'cobro_venta' });
   r = await api('POST', `/api/tesoreria/cobranzas/${cobro._id}/anular`, { motivo: 'prueba' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  const ndAnulada = await db.collection('ventas').findOne({ _id: pago.tarjetaNotaDebitoId });
+  const ndAnulada = await db.collection('ventas').findOne({ _id: new ObjectId(pago.tarjetaNotaDebitoId) });
   assert.equal(ndAnulada.estado, 'anulada');
 
   // Cobro a cuenta con tarjeta: plan obligatorio y su recargo también va a una ND.
