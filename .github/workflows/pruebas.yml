@@ -1,0 +1,20 @@
+# Pruebas automáticas (pruebas/LEEME.md): corren solas en cada push y en cada PR.
+# Regla del repo: no se publica si no dan todas verdes.
+name: Pruebas
+on:
+  push:
+  pull_request:
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      # Dependencias solo de prueba (no van en package.json para que Render no las instale).
+      - run: npm install --no-save --no-audit --no-fund mongodb-memory-server playwright
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
