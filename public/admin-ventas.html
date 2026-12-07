@@ -289,6 +289,7 @@ async function iniciarApp(){
     if (!r.ok) { localStorage.removeItem('obras_admin_token'); TOKEN=''; document.getElementById('loginScreen').classList.remove('hidden'); return; }
     me = await r.json();
     meCache = me;
+    window.ES_ADMIN = !!(me.rol && me.rol.protegido); // solo el Administrador puede cobrar con tarjeta sin recargo (7/12/2026)
     NOMBRE_USUARIO = (me.usuario && me.usuario.nombre) ? me.usuario.nombre : '';
     const tieneAcceso = me.rol && (me.rol.protegido || (me.rol.modulos||[]).includes('ventas'));
     if (!tieneAcceso) {
@@ -2262,7 +2263,7 @@ async function cargarPlanesCobro(pre, listaId){
   if (!sel) return;
   const previo = sel.value;
   const visibles = planesCobroCache.filter(p => !listaId || !(p.listasPrecioIds || []).length || p.listasPrecioIds.map(String).includes(String(listaId)));
-  sel.innerHTML = '<option value="">Sin plan (sin costo ni recargo)</option>' + visibles.map(p => `<option value="${p._id}">${escapeHtml(p.tarjeta)} — ${escapeHtml(p.nombre)}${p.costoPorcentaje ? ' (costo ' + p.costoPorcentaje + '%)' : ''}${p.recargoPorcentaje ? ' · recargo ' + p.recargoPorcentaje + '%' : ''}</option>`).join('');
+  sel.innerHTML = '<option value="">Elegí el plan (cuotas)…</option>' + visibles.map(p => `<option value="${p._id}">${escapeHtml(p.tarjeta)} — ${escapeHtml(p.nombre)}${p.costoPorcentaje ? ' (costo ' + p.costoPorcentaje + '%)' : ''}${p.recargoPorcentaje ? ' · recargo ' + p.recargoPorcentaje + '%' : ''}</option>`).join('');
   if (previo && visibles.some(p => p._id === previo)) sel.value = previo;
 }
 function resumenPlanTarjeta(pre){
@@ -2270,15 +2271,21 @@ function resumenPlanTarjeta(pre){
   const plan = (planesCobroCache || []).find(p => p._id === sel.value);
   const recW = document.getElementById(pre + 'RecargoWrap'), out = document.getElementById(pre + 'PlanResumen');
   if (!plan) { if (recW) recW.style.display = 'none'; out.textContent = ''; return; }
-  const conRecargo = (plan.recargoPorcentaje || 0) > 0;
-  recW.style.display = conRecargo ? 'flex' : 'none';
+  // Con tarjeta se cobra a Precio Lista (7/12/2026): si la venta se cargó en una lista de contado se suma la diferencia, y sobre eso el
+  // recargo del plan. Todo lo que paga de más sale en una Nota de Débito X automática. Sin recargo: solo el Administrador.
+  const ajustePct = Number(ventaCobroActual && ventaCobroActual.ajusteTarjetaPct) || 0;
+  const conRecargo = (plan.recargoPorcentaje || 0) > 0 || ajustePct > 0;
+  recW.style.display = conRecargo && window.ES_ADMIN ? 'flex' : 'none';
   const ley = plan.leyenda ? `<div style="margin-bottom:2px"><b>${escapeHtml(plan.leyenda)}</b>${plan.vigenteHasta ? ' · vigente hasta ' + plan.vigenteHasta.split('-').reverse().join('/') : ''}</div>` : (plan.vigenteHasta ? `<div>Vigente hasta ${plan.vigenteHasta.split('-').reverse().join('/')}</div>` : '');
   const monto = Number(document.getElementById(pre + 'Monto').value) || 0;
-  const aplica = conRecargo && document.getElementById(pre + 'AplicarRecargo').checked;
-  const recargo = Math.round(monto * (aplica ? plan.recargoPorcentaje : 0)) / 100;
+  const aplica = !window.ES_ADMIN || document.getElementById(pre + 'AplicarRecargo').checked;
+  const ajuste = aplica ? Math.round(monto * ajustePct) / 100 : 0;
+  const recargoPlan = aplica ? Math.round((monto + ajuste) * (plan.recargoPorcentaje || 0)) / 100 : 0;
+  const recargo = Math.round((ajuste + recargoPlan) * 100) / 100;
   const cargo = Math.round((monto + recargo) * 100) / 100;
   const costo = Math.round(cargo * (plan.costoPorcentaje || 0)) / 100;
-  out.innerHTML = ley + (monto > 0 ? `El cliente paga con tarjeta <b>${money(cargo)}</b>${recargo > 0 ? ` (incluye recargo ${money(recargo)})` : ''} · costo del plan ${money(costo)} · entra al banco <b>${money(cargo - costo)}</b>` : '');
+  const detalle = recargo > 0 ? ` (incluye ${ajuste > 0 ? `diferencia a Precio Lista ${money(ajuste)}` : ''}${ajuste > 0 && recargoPlan > 0 ? ' + ' : ''}${recargoPlan > 0 ? `recargo del plan ${money(recargoPlan)}` : ''}; sale en una Nota de Débito X)` : '';
+  out.innerHTML = ley + (monto > 0 ? `El cliente paga con tarjeta <b>${money(cargo)}</b>${detalle} · costo del plan ${money(costo)} · entra al banco <b>${money(cargo - costo)}</b>` : '');
 }
 
 function actualizarTipoValorCobro(){
@@ -2323,6 +2330,9 @@ function abrirCobro(id){
   const v = ventasCache.find(x => x._id === id);
   if (!v) return;
   ventaCobroActual = v;
+  // Diferencia a Precio Lista si se cobra con tarjeta (se calcula en el servidor, producto por producto).
+  v.ajusteTarjetaPct = 0;
+  fetch('/api/ventas/' + id + '/ajuste-tarjeta', {headers: headersAuth()}).then(r => r.ok ? r.json() : null).then(d => { if (d && ventaCobroActual === v) { v.ajusteTarjetaPct = Number(d.pct) || 0; resumenPlanTarjeta('nc'); } }).catch(() => {});
   ncClave = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random();
   ncValores = [];
   montoCobroTocado = false;
@@ -2356,7 +2366,7 @@ function abrirCobro(id){
         </div>
         <div id="ncTarjetaWrap" class="hidden" style="margin-top:10px">
           <div style="margin-bottom:10px"><label>Plan de tarjeta</label>
-            <select id="ncTarjetaPlan" onchange="resumenPlanTarjeta('nc')"><option value="">Sin plan (sin costo ni recargo)</option></select>
+            <select id="ncTarjetaPlan" onchange="resumenPlanTarjeta('nc')"><option value="">Elegí el plan (cuotas)…</option></select>
             <label style="display:none;align-items:center;gap:6px;font-weight:500;margin-top:6px" id="ncRecargoWrap"><input type="checkbox" id="ncAplicarRecargo" style="width:auto" checked onchange="resumenPlanTarjeta('nc')"> Cobrarle el recargo al cliente</label>
             <div class="muted" id="ncPlanResumen" style="margin-top:4px"></div></div>
           <div class="grid2">
@@ -2417,7 +2427,8 @@ function leerValorCobro(){
       if (!v.tarjetaLote) return { error: 'Falta el número de lote' };
       if (!v.tarjetaCupon) return { error: 'Falta el número de cupón' };
       v.tarjetaPlanId = document.getElementById('ncTarjetaPlan').value || undefined;
-      v.aplicarRecargo = document.getElementById('ncAplicarRecargo').checked;
+      if (!v.tarjetaPlanId) return { error: 'Elegí el plan de la tarjeta (cuotas)' };
+      v.aplicarRecargo = window.ES_ADMIN ? document.getElementById('ncAplicarRecargo').checked : true;
     }
   }
   return { valor: v };

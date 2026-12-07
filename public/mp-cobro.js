@@ -66,20 +66,20 @@
     if (ctx.tipo === 'link') {
       ctx.planes = lista; const maxC = lista.reduce((x, p) => Math.max(x, p.cuotas || 1), 0);
       ctx.maxCuotas = maxC;
-      box.innerHTML = maxC > 1 ? `<p class="muted" style="margin-top:8px;font-size:12px">El link va por el monto de la venta (precio de lista). Mercado Pago le ofrece al cliente hasta <b>${maxC} cuotas</b> según cómo lo tengas configurado en tu cuenta (sin interés o con interés para el cliente, y Mercado Pago le informa el costo al pagar). Lo que te cuesta a vos se registra al cobrarse.</p>` : '<p class="muted" style="margin-top:8px;font-size:12px">El link va por el monto de la venta. No hay cuotas marcadas como "Ofrecer" en el canal Link de pago, así que se cobra en un solo pago.</p>';
+      box.innerHTML = maxC > 1 ? `<p class="muted" style="margin-top:8px;font-size:12px">El link va por el monto de la venta a Precio Lista${lista[0] && lista[0].ajusteLista > 0 ? ` (se suma la diferencia a Precio Lista: ${money(lista[0].ajusteLista)}, sale en una Nota de Débito X)` : ''}. Mercado Pago le ofrece al cliente hasta <b>${maxC} cuotas</b> según cómo lo tengas configurado en tu cuenta (sin interés o con interés para el cliente, y Mercado Pago le informa el costo al pagar). Lo que te cuesta a vos se registra al cobrarse.</p>` : '<p class="muted" style="margin-top:8px;font-size:12px">El link va por el monto de la venta. No hay cuotas marcadas como "Ofrecer" en el canal Link de pago, así que se cobra en un solo pago.</p>';
       return;
     }
     ctx.planes = lista;
     const previo = (document.getElementById('mpcPlan') || {}).value || (lista.find(p => sug.includes(String(p._id))) || {})._id || '';
     if (!lista.length) { box.innerHTML = '<p class="muted" style="margin-top:8px;font-size:12px">' + (motivo ? 'No se pudieron cargar los planes de cuotas: ' + esc(motivo) : 'No hay planes de cuotas para ' + (ctx.tipo === 'point' ? 'Point' : 'el link de pago') + '. Se cobra en un solo pago. Para ofrecer cuotas, cargalos en Mercado Pago → Cuotas y recargos (marcá "Ofrecer").') + '</p>'; return; }
-    box.innerHTML = `<label style="margin-top:8px">Plan de pago</label><select id="mpcPlan" onchange="MPCobro.resumen()"><option value="">Sin plan (un pago, sin recargo)</option>${lista.map(p => `<option value="${esc(p._id)}"${String(p._id) === String(previo) ? ' selected' : ''}>${esc(p.nombre)}${p.recargoPorcentaje ? ' — recargo ' + p.recargoPorcentaje + '%' : ' — sin recargo'}</option>`).join('')}</select><div id="mpcResumen" class="muted" style="margin-top:6px"></div>`;
+    box.innerHTML = `<label style="margin-top:8px">Plan de pago</label><select id="mpcPlan" onchange="MPCobro.resumen()"><option value="">Elegí el plan (cuotas)…</option>${lista.map(p => `<option value="${esc(p._id)}"${String(p._id) === String(previo) ? ' selected' : ''}>${esc(p.nombre)}${p.recargoPorcentaje ? ' — recargo ' + p.recargoPorcentaje + '%' : ' — sin recargo'}</option>`).join('')}</select><div id="mpcResumen" class="muted" style="margin-top:6px"></div>`;
     resumen();
   }
   function resumen() {
     const sel = document.getElementById('mpcPlan'), el = document.getElementById('mpcResumen'); if (!sel || !el) return;
     const p = ctx.planes.find(x => String(x._id) === sel.value);
     const monto = Number(document.getElementById('mpcMonto').value) || 0;
-    el.innerHTML = p && p.recargo > 0 ? `El cliente paga <b>${money(p.total)}</b> (${money(monto)} + recargo ${money(p.recargo)}). La venta se cancela por ${money(monto)}; el recargo queda como ingreso financiero.` : (p ? `El cliente paga ${money(monto)} en ${p.cuotas} cuota${p.cuotas > 1 ? 's' : ''}, sin recargo.` : '');
+    el.innerHTML = p && p.recargo > 0 ? `El cliente paga <b>${money(p.total)}</b> (${money(monto)} + ${p.ajusteLista > 0 ? 'diferencia a Precio Lista y recargo' : 'recargo'} ${money(p.recargo)}). La venta se cancela por ${money(monto)}; lo demás sale en una Nota de Débito X ya cobrada.` : (p ? `El cliente paga ${money(monto)} en ${p.cuotas} cuota${p.cuotas > 1 ? 's' : ''}, sin recargo.` : '');
   }
 
   async function iniciar() {
@@ -88,6 +88,7 @@
     if (!(monto > 0)) { err.textContent = 'El monto tiene que ser mayor a 0'; return; }
     const body = { monto };
     const ps = document.getElementById('mpcPlan'); if (ps && ps.value) body.planId = ps.value;
+    if (ctx.tipo === 'point' && ps && !ps.value) { err.textContent = 'Elegí el plan de pago (cuotas)'; return; }
     ctx.planElegido = ps && ps.value ? ps.value : '';
     if (ctx.tipo === 'point') { const t = document.getElementById('mpcTerm').value; if (t) body.terminalId = t; }
     document.getElementById('mpcGo').disabled = true;

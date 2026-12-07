@@ -662,7 +662,12 @@ router.get('/:id/ventas-pendientes', authAdmin, async (req, res) => {
       const q = { clienteId: id, estado: { $ne: 'anulada' }, importado: { $ne: true }, tipoComprobante: { $in: TIPOS_IMPUTABLES }, saldoPendiente: { $gt: 0.005 } };
       if (req.query.moneda) q.moneda = String(req.query.moneda).toUpperCase();
       const vs = await db.collection('ventas').find(q).sort({ fecha: 1 }).limit(300).toArray();
-      return vs.map(v => ({ _id: v._id, numero: v.numero, comprobante: etiquetaComprobante(v), fecha: v.fecha, total: v.total, saldoPendiente: v.saldoPendiente, moneda: v.moneda || 'ARS', fiscal: v.tipoComprobante === 'fiscal' || !!v.esFiscal || !!v.cae }));
+      // ?ajusteTarjeta=1 (7/12/2026): % que se suma si esa factura se paga con tarjeta (diferencia a Precio Lista), para el recibo.
+      const rt = req.query.ajusteTarjeta === '1' ? require('./recargoTarjeta') : null;
+      const out = [];
+      for (const v of vs) out.push(Object.assign({ _id: v._id, numero: v.numero, comprobante: etiquetaComprobante(v), fecha: v.fecha, total: v.total, saldoPendiente: v.saldoPendiente, moneda: v.moneda || 'ARS', fiscal: v.tipoComprobante === 'fiscal' || !!v.esFiscal || !!v.cae },
+        rt ? { ajusteTarjetaPct: v.recargoFinanciero ? 0 : (await rt.ajusteListaTarjeta(db, v)).pct || 0 } : {}));
+      return out;
     });
     res.json(lista);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
