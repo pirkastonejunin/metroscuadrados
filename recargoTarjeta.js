@@ -56,6 +56,26 @@ async function ajusteListaTarjeta(db, venta) {
   return { pct: Math.round((aLista / actual - 1) * 1e6) / 1e4, listaTarjeta };
 }
 
+// Recibo a cuenta con tarjeta (7/12/2026, pedido de Mato): si en el recibo se eligen las facturas que cancela, la diferencia a Precio
+// Lista se calcula sobre esas facturas. Devuelve { pct, base }: pct = promedio ponderado del % de cada factura por lo imputado a cada
+// una, base = total imputado. El cobro con tarjeta paga primero esa parte (ver tesoreria.js).
+async function ajustePorImputaciones(db, clienteId, imputaciones) {
+  const porVenta = new Map();
+  for (const x of (Array.isArray(imputaciones) ? imputaciones : [])) {
+    const id = oid(x && x.ventaId), m = r2(x && x.monto);
+    if (id && m > 0) porVenta.set(String(id), r2((porVenta.get(String(id)) || 0) + m));
+  }
+  if (!porVenta.size) return { pct: 0, base: 0 };
+  const ventas = await db.collection('ventas').find({ _id: { $in: [...porVenta.keys()].map(oid) }, clienteId }).toArray();
+  let base = 0, ponderado = 0;
+  for (const v of ventas) {
+    const m = porVenta.get(String(v._id));
+    base += m;
+    ponderado += m * ((await ajusteListaTarjeta(db, v)).pct || 0);
+  }
+  return base > 0 ? { pct: Math.round(ponderado / base * 1e4) / 1e4, base: r2(base) } : { pct: 0, base: 0 };
+}
+
 // Nota de Débito X por el recargo financiero de un cobro con tarjeta: queda en la cuenta corriente (débito) y cobrada en el mismo
 // acto (crédito), así el saldo del cliente no cambia y el recargo queda documentado. Devuelve { _id, numero }.
 async function emitirNotaDebitoRecargo(db, req, { clienteId, clienteNombre, vendedor, monto, moneda, fecha, origen, detalle, pagoBase }) {
@@ -114,4 +134,4 @@ function totalSinRecargo(v, factores) {
   return f ? Number(v.total || 0) / f : Number(v.total || 0);
 }
 
-module.exports = { listaTarjetaPara, ajusteListaTarjeta, emitirNotaDebitoRecargo, anularNotaDebitoRecargo, factoresComision, totalSinRecargo };
+module.exports = { listaTarjetaPara, ajusteListaTarjeta, ajustePorImputaciones, emitirNotaDebitoRecargo, anularNotaDebitoRecargo, factoresComision, totalSinRecargo };

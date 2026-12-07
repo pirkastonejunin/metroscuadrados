@@ -454,15 +454,23 @@ function resumenPlanTarjeta(pre){
   const plan = (planesCobroCache || []).find(p => p._id === sel.value);
   const recW = document.getElementById(pre + 'RecargoWrap'), out = document.getElementById(pre + 'PlanResumen');
   if (!plan) { if (recW) recW.style.display = 'none'; out.textContent = ''; return; }
-  const conRecargo = (plan.recargoPorcentaje || 0) > 0;
+  // Con facturas elegidas, la tarjeta paga primero esa parte y se le suma la diferencia a Precio Lista (7/12/2026).
+  const imp = ajusteImputadoCB();
+  const montoTarj = Number(document.getElementById(pre + 'Monto').value) || 0;
+  const yaTarj = cbValores.filter(v => v.tipoValor === 'tarjeta').reduce((a, v) => a + (Number(v.monto) || 0), 0);
+  const baseAj = Math.max(0, Math.min(montoTarj, imp.base - yaTarj));
+  const ajuste = Math.round(baseAj * imp.pct) / 100;
+  const conRecargo = (plan.recargoPorcentaje || 0) > 0 || ajuste > 0;
   recW.style.display = conRecargo && window.ES_ADMIN ? 'flex' : 'none';
   const ley = plan.leyenda ? `<div style="margin-bottom:2px"><b>${escapeHtml(plan.leyenda)}</b>${plan.vigenteHasta ? ' · vigente hasta ' + plan.vigenteHasta.split('-').reverse().join('/') : ''}</div>` : (plan.vigenteHasta ? `<div>Vigente hasta ${plan.vigenteHasta.split('-').reverse().join('/')}</div>` : '');
   const monto = Number(document.getElementById(pre + 'Monto').value) || 0;
   const aplica = conRecargo && (!window.ES_ADMIN || document.getElementById(pre + 'AplicarRecargo').checked);
-  const recargo = Math.round(monto * (aplica ? plan.recargoPorcentaje : 0)) / 100;
+  const aj = aplica ? ajuste : 0;
+  const recargo = Math.round((aj + Math.round((monto + aj) * (aplica ? plan.recargoPorcentaje : 0)) / 100) * 100) / 100;
+  const avisoImp = !imp.base && cbFacturas.some(v => Number(v.ajusteTarjetaPct) > 0) ? '<div style="color:var(--danger)">Elegí abajo las facturas que cancela este pago: si alguna se cargó a precio contado, con tarjeta se cobra la diferencia a Precio Lista.</div>' : '';
   const cargo = Math.round((monto + recargo) * 100) / 100;
   const costo = Math.round(cargo * (plan.costoPorcentaje || 0)) / 100;
-  out.innerHTML = ley + (monto > 0 ? `El cliente paga con tarjeta <b>${money(cargo)}</b>${recargo > 0 ? ` (incluye recargo ${money(recargo)}, sale en una Nota de Débito X)` : ''} · costo del plan ${money(costo)} · entra al banco <b>${money(cargo - costo)}</b>` : '');
+  out.innerHTML = ley + (monto > 0 ? `El cliente paga con tarjeta <b>${money(cargo)}</b>${recargo > 0 ? ` (incluye ${aj > 0 ? 'diferencia a Precio Lista ' + money(aj) + ' + ' : ''}recargo: ${money(recargo)} en total, sale en una Nota de Débito X)` : ''} · costo del plan ${money(costo)} · entra al banco <b>${money(cargo - costo)}</b>` : '') + avisoImp;
 }
 
 function actualizarTipoValorCB(){
@@ -572,7 +580,7 @@ async function cargarImputarCB(clienteId){
   cbFacturas = [];
   el.innerHTML = '<div class="muted" style="margin-top:10px">Buscando facturas pendientes…</div>';
   try{
-    const r = await fetch('/api/clientes/' + encodeURIComponent(clienteId) + '/ventas-pendientes?moneda=ARS', {headers: headersAuth()});
+    const r = await fetch('/api/clientes/' + encodeURIComponent(clienteId) + '/ventas-pendientes?moneda=ARS&ajusteTarjeta=1', {headers: headersAuth()});
     const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
     cbFacturas = d;
   }catch(e){ el.innerHTML = ''; return; } // sin acceso al módulo Clientes: el recibo se registra igual, sin imputar
@@ -591,7 +599,14 @@ function disponibleImputarCB(){
   const actual = Number(document.getElementById('cbMonto').value) || 0;
   return Math.round((cargados + actual + (ImpuestosUI.totales('impCB').retenciones || 0)) * 100) / 100;
 }
+// Diferencia a Precio Lista de las facturas elegidas (7/12/2026): { pct promedio ponderado, base = total imputado }.
+function ajusteImputadoCB(){
+  let base = 0, pond = 0;
+  document.querySelectorAll('.cbImpMonto').forEach(i => { const m = Number(i.value) || 0; if (!(m > 0)) return; const v = cbFacturas[Number(i.dataset.i)]; base += m; pond += m * (Number(v.ajusteTarjetaPct) || 0); });
+  return base > 0 ? { pct: pond / base, base } : { pct: 0, base: 0 };
+}
 function actualizarTotalImputarCB(){
+  resumenPlanTarjeta('cb');
   const el = document.getElementById('cbImpTotal'); if (!el) return;
   const t = [...document.querySelectorAll('.cbImpMonto')].reduce((a, i) => a + (Number(i.value) || 0), 0);
   const disp = disponibleImputarCB(), rest = Math.round((disp - t) * 100) / 100;
@@ -631,6 +646,7 @@ async function confirmarReciboCB(){
     if (totalImp > totalRecibo + 0.005) { errEl.textContent = 'Estás imputando ' + money(totalImp) + ' y el recibo es de ' + money(totalRecibo) + '.'; return; }
   }
   const body = valores.length > 1 ? Object.assign({}, comun, { valores }) : Object.assign({}, comun, valores[0]);
+  if (imputaciones.length) body.imputaciones = imputaciones; // para calcular la diferencia a Precio Lista si se paga con tarjeta
   try{
     const r = await fetch(BASE + '/cobros-cuenta-cliente', {method:'POST', headers: headersAuthJson(), body: JSON.stringify(body)});
     const data = await r.json();

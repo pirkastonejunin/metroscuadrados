@@ -81,5 +81,16 @@ const assert = require('assert'); const { start } = require('./harness');
   const ndCuenta = await db.collection('ventas').findOne({ recargoFinanciero: true, comprobanteOrigenId: null });
   assert.ok(ndCuenta); assert.equal(ndCuenta.total, 100);
 
+  // Recibo a cuenta con tarjeta eligiendo la factura que cancela: se cobra la diferencia a Precio Lista de esa factura.
+  const v3 = (await db.collection('ventas').insertOne({ ...base, numero: 103, listaPrecioId: cf, items: [item(1000)], subtotal: 2000, total: 2000, saldoPendiente: 2000, fecha: new Date() })).insertedId;
+  r = await api('GET', `/api/clientes/${ids.cliente}/ventas-pendientes?moneda=ARS&ajusteTarjeta=1`);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.find(x => String(x._id) === String(v3)).ajusteTarjetaPct, 20);
+  r = await api('POST', '/api/tesoreria/cobros-cuenta-cliente', { clienteId: String(ids.cliente), ...tarjeta, monto: 2000, tarjetaPlanId: String(plan), imputaciones: [{ ventaId: String(v3), monto: 1000 }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  // 1000 imputados a la factura a contado → +200 de diferencia; el plan va sobre 2200 → 220. Total 420.
+  const nd3 = await db.collection('ventas').find({ recargoFinanciero: true, comprobanteOrigenId: null }).sort({ _id: -1 }).limit(1).next();
+  assert.equal(nd3.total, 420, JSON.stringify(nd3));
+
   console.log('OK'); await h.stop(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

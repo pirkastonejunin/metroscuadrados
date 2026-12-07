@@ -1262,6 +1262,9 @@ async function cobroCuentaVariosMedios(req, res) {
       if (!cuenta) throw err(404, `${v.cuentaTipo === 'caja' ? 'Caja' : 'Banco'} no encontrado`);
       if (!cuentaHabilitada(cuenta, req)) throw err(403, `No tenés habilitada ${v.cuentaTipo === 'caja' ? 'la caja' : 'la cuenta bancaria'} "${cuenta.nombre}" en esta sucursal.`);
     }
+    // Diferencia a Precio Lista sobre las facturas elegidas en el recibo (7/12/2026): la tarjeta paga primero esa parte.
+    const imp = valores.some(v => v.tipoValor === 'tarjeta') ? await require('./recargoTarjeta').ajustePorImputaciones(db, clienteId, body.imputaciones) : { pct: 0, base: 0 };
+    let restanteImp = imp.base;
     const detalle = [];
     for (const v of valores) {
       const d = { tipoValor: v.tipoValor, monto: v.monto };
@@ -1274,7 +1277,9 @@ async function cobroCuentaVariosMedios(req, res) {
         const { insertedId } = await db.collection('cheques').insertOne(cheque);
         Object.assign(d, { chequeId: insertedId, chequeNumero: v.chequeDatos.numero, chequeBanco: v.chequeDatos.banco, chequeVencimiento: v.chequeDatos.fechaVencimiento });
       } else {
-        const plan = (v.tipoValor === 'tarjeta' && v.tarjetaPlanId) ? await calcularPlanTarjeta(db, req, { planId: v.tarjetaPlanId, monto: v.monto, aplicarRecargo: v.aplicarRecargo }) : null;
+        let ajusteListaPct = 0;
+        if (v.tipoValor === 'tarjeta' && imp.pct > 0 && restanteImp > 0) { const aplica = Math.min(v.monto, restanteImp); restanteImp = redondear2(restanteImp - aplica); ajusteListaPct = imp.pct * aplica / v.monto; }
+        const plan = (v.tipoValor === 'tarjeta' && v.tarjetaPlanId) ? await calcularPlanTarjeta(db, req, { planId: v.tarjetaPlanId, monto: v.monto, aplicarRecargo: v.aplicarRecargo, ajusteListaPct }) : null;
         const obs = v.tipoValor === 'tarjeta' ? [nota, `Lote ${v.tarjetaDatos.tarjetaLote} / Cupón ${v.tarjetaDatos.tarjetaCupon}`, plan ? `${plan.tarjetaPlanNombre} (costo ${plan.tarjetaCostoFinanciero})` : ''].filter(Boolean).join(' — ') : nota;
         const m = await aplicarMovimientoCuenta(db, req, {
           cuentaTipo: v.cuentaTipo, cuentaId: v.cuentaId, tipo: 'ingreso', monto: plan ? plan.tarjetaIngresoNeto : v.monto, moneda,
@@ -1383,7 +1388,12 @@ router.post('/cobros-cuenta-cliente', authOperar, async (req, res) => {
         const { insertedId } = await db.collection('cheques').insertOne(cheque);
         chequeId = insertedId;
       } else {
-        if (tipoValor === 'tarjeta' && body.tarjetaPlanId) planTarjeta = await calcularPlanTarjeta(db, req, { planId: body.tarjetaPlanId, monto, aplicarRecargo: body.aplicarRecargo });
+        if (tipoValor === 'tarjeta' && body.tarjetaPlanId) {
+          // Diferencia a Precio Lista sobre las facturas elegidas en el recibo (7/12/2026).
+          const imp = await require('./recargoTarjeta').ajustePorImputaciones(db, clienteId, body.imputaciones);
+          const ajusteListaPct = imp.pct > 0 ? imp.pct * Math.min(monto, imp.base) / monto : 0;
+          planTarjeta = await calcularPlanTarjeta(db, req, { planId: body.tarjetaPlanId, monto, aplicarRecargo: body.aplicarRecargo, ajusteListaPct });
+        }
         const observacionesMovimiento = tipoValor === 'tarjeta'
           ? [nota, `Lote ${tarjetaDatos.tarjetaLote || '—'} / Cupón ${tarjetaDatos.tarjetaCupon || '—'}`, planTarjeta ? `${planTarjeta.tarjetaPlanNombre} (costo ${planTarjeta.tarjetaCostoFinanciero})` : ''].filter(Boolean).join(' — ')
           : nota;
