@@ -482,13 +482,13 @@ async function resultadosOrg(db, orgId, d0, d1, tf, ovr) {
   const enRango = f => { const t = new Date(f).getTime(); return t >= d0.getTime() && t <= d1.getTime(); };
   const ventasTarj = await db.collection('ventas').find({ orgId, estado: { $ne: 'anulada' }, 'pagos.tarjetaPlanId': { $exists: true } }).project({ pagos: 1 }).limit(50000).toArray();
   ventasTarj.forEach(v => (v.pagos || []).forEach(p => {
-    if (p.anulado || !p.tarjetaPlanId || !enRango(p.fecha)) return;
-    finMes(p.fecha, C_TARJ, Number(p.tarjetaCostoFinanciero) || 0); finMes(p.fecha, C_REC, -(Number(p.tarjetaRecargo) || 0));
+    if (p.anulado || !(p.tarjetaPlanId || p.tarjetaRecargo) || !enRango(p.fecha)) return;
+    finMes(p.fecha, C_TARJ, Number(p.tarjetaCostoFinanciero) || 0); finMes(p.fecha, C_REC, p.tarjetaNotaDebitoId ? 0 : -(Number(p.tarjetaRecargo) || 0)); // con Nota de Débito el recargo ya está en ventas
   }));
   const ccTarj = await db.collection('cuenta_corriente_movimientos').find({ orgId, origen: 'cobro_cuenta', anulado: { $ne: true }, fecha: { $gte: d0, $lte: d1 }, $or: [{ tarjetaPlanId: { $exists: true } }, { 'valores.tarjetaPlanId': { $exists: true } }] }).limit(50000).toArray();
   ccTarj.forEach(c => {
     const lista = Array.isArray(c.valores) ? c.valores : [c];
-    lista.forEach(x => { if (!x.tarjetaPlanId) return; finMes(c.fecha, C_TARJ, Number(x.tarjetaCostoFinanciero) || 0); finMes(c.fecha, C_REC, -(Number(x.tarjetaRecargo) || 0)); });
+    lista.forEach(x => { if (!(x.tarjetaPlanId || x.tarjetaRecargo)) return; finMes(c.fecha, C_TARJ, Number(x.tarjetaCostoFinanciero) || 0); finMes(c.fecha, C_REC, x.tarjetaNotaDebitoId ? 0 : -(Number(x.tarjetaRecargo) || 0)); });
   });
   const mpCobros = await db.collection('mp_cobros').find({ orgId, estado: 'acreditado', acreditadoEn: { $gte: d0, $lte: d1 } }).project({ comision: 1, impuestos: 1, acreditadoEn: 1 }).limit(50000).toArray();
   mpCobros.forEach(c => { finMes(c.acreditadoEn, C_MP, Number(c.comision) || 0); finMes(c.acreditadoEn, C_MPI, Number(c.impuestos) || 0); });
@@ -855,9 +855,9 @@ async function detalleResultados(req) {
         const rec = concepto === 'Recargos financieros cobrados';
         const enR = f => { const t = new Date(f).getTime(); return t >= d0.getTime() && t <= d1.getTime(); };
         const vs = await db.collection('ventas').find({ orgId: { $in: orgIds }, estado: { $ne: 'anulada' }, 'pagos.tarjetaPlanId': { $exists: true } }).project({ pagos: 1, numero: 1, orgId: 1, clienteNombre: 1 }).limit(50000).toArray();
-        vs.forEach(v => (v.pagos || []).forEach(p => { if (p.anulado || !p.tarjetaPlanId || !enR(p.fecha)) return; const m = rec ? -(Number(p.tarjetaRecargo) || 0) : (Number(p.tarjetaCostoFinanciero) || 0); if (m) push(p.fecha, v.orgId, (v.clienteNombre || 'Venta') + ' · tarjeta', 'venta ' + num(v), m); }));
+        vs.forEach(v => (v.pagos || []).forEach(p => { if (p.anulado || !(p.tarjetaPlanId || p.tarjetaRecargo) || !enR(p.fecha)) return; const m = rec ? (p.tarjetaNotaDebitoId ? 0 : -(Number(p.tarjetaRecargo) || 0)) : (Number(p.tarjetaCostoFinanciero) || 0); if (m) push(p.fecha, v.orgId, (v.clienteNombre || 'Venta') + ' · tarjeta', 'venta ' + num(v), m); }));
         const cc = await db.collection('cuenta_corriente_movimientos').find({ orgId: { $in: orgIds }, origen: 'cobro_cuenta', anulado: { $ne: true }, fecha: { $gte: d0, $lte: d1 }, $or: [{ tarjetaPlanId: { $exists: true } }, { 'valores.tarjetaPlanId': { $exists: true } }] }).limit(50000).toArray();
-        cc.forEach(c => (Array.isArray(c.valores) ? c.valores : [c]).forEach(x => { if (!x.tarjetaPlanId) return; const m = rec ? -(Number(x.tarjetaRecargo) || 0) : (Number(x.tarjetaCostoFinanciero) || 0); if (m) push(c.fecha, c.orgId, (c.clienteNombre || 'Cobro de cuenta') + ' · tarjeta', 'cobro cta. cte.', m); }));
+        cc.forEach(c => (Array.isArray(c.valores) ? c.valores : [c]).forEach(x => { if (!(x.tarjetaPlanId || x.tarjetaRecargo)) return; const m = rec ? (x.tarjetaNotaDebitoId ? 0 : -(Number(x.tarjetaRecargo) || 0)) : (Number(x.tarjetaCostoFinanciero) || 0); if (m) push(c.fecha, c.orgId, (c.clienteNombre || 'Cobro de cuenta') + ' · tarjeta', 'cobro cta. cte.', m); }));
       } else if (concepto.startsWith('Costo financiero · Mercado Pago')) {
         const imp = /impuestos/.test(concepto);
         const mp = await db.collection('mp_cobros').find({ orgId: { $in: orgIds }, estado: 'acreditado', acreditadoEn: { $gte: d0, $lte: d1 } }).limit(50000).toArray();

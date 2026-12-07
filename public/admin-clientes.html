@@ -224,6 +224,7 @@ async function iniciarApp(){
     const r = await fetch('/api/usuarios/me', {headers: headersAuth()});
     if (!r.ok) { localStorage.removeItem('obras_admin_token'); TOKEN=''; document.getElementById('loginScreen').classList.remove('hidden'); return; }
     me = await r.json();
+    window.ES_ADMIN = !!(me.rol && me.rol.protegido); // solo el Administrador puede cobrar con tarjeta sin recargo (7/12/2026)
     NOMBRE_USUARIO = (me.usuario && me.usuario.nombre) ? me.usuario.nombre : '';
     const tieneAcceso = me.rol && (me.rol.protegido || (me.rol.modulos||[]).includes('clientes'));
     if (!tieneAcceso) {
@@ -1184,7 +1185,7 @@ async function cargarPlanesCobroCC(){
   const sel = document.getElementById('cvccTarjetaPlan'); if (!sel) return;
   const previo = sel.value;
   const vigentes = planesCobroCacheCC.filter(p => !p.vigenteHasta || p.vigenteHasta >= new Date(Date.now()-3*3600000).toISOString().slice(0,10));
-  sel.innerHTML = '<option value="">Sin plan (sin costo ni recargo)</option>' + vigentes.map(p => `<option value="${p._id}">${escapeHtml(p.tarjeta)} — ${escapeHtml(p.nombre)}${p.costoPorcentaje ? ' (costo ' + p.costoPorcentaje + '%)' : ''}${p.recargoPorcentaje ? ' · recargo ' + p.recargoPorcentaje + '%' : ''}</option>`).join('');
+  sel.innerHTML = '<option value="">Elegí el plan (cuotas)…</option>' + vigentes.map(p => `<option value="${p._id}">${escapeHtml(p.tarjeta)} — ${escapeHtml(p.nombre)}${p.costoPorcentaje ? ' (costo ' + p.costoPorcentaje + '%)' : ''}${p.recargoPorcentaje ? ' · recargo ' + p.recargoPorcentaje + '%' : ''}</option>`).join('');
   if (previo && vigentes.some(p => p._id === previo)) sel.value = previo;
 }
 function resumenPlanTarjetaCC(){
@@ -1192,15 +1193,17 @@ function resumenPlanTarjetaCC(){
   const plan = (planesCobroCacheCC || []).find(p => p._id === sel.value);
   const recW = document.getElementById('cvccRecargoWrap'), out = document.getElementById('cvccPlanResumen');
   if (!plan) { recW.style.display = 'none'; out.textContent = ''; return; }
-  const conRecargo = (plan.recargoPorcentaje || 0) > 0;
-  recW.style.display = conRecargo ? 'flex' : 'none';
+  const ajustePct = Number(window.ajusteTarjetaPctCC) || 0; // diferencia a Precio Lista cuando se cobra una venta (7/12/2026)
+  const conRecargo = (plan.recargoPorcentaje || 0) > 0 || ajustePct > 0;
+  recW.style.display = conRecargo && window.ES_ADMIN ? 'flex' : 'none';
   const ley = plan.leyenda ? `<div style="margin-bottom:2px"><b>${escapeHtml(plan.leyenda)}</b>${plan.vigenteHasta ? ' · vigente hasta ' + plan.vigenteHasta.split('-').reverse().join('/') : ''}</div>` : '';
   const monto = Number(document.getElementById('cvccMonto').value) || 0;
-  const aplica = conRecargo && document.getElementById('cvccAplicarRecargo').checked;
-  const recargo = Math.round(monto * (aplica ? plan.recargoPorcentaje : 0)) / 100;
+  const aplica = !window.ES_ADMIN || document.getElementById('cvccAplicarRecargo').checked;
+  const ajuste = aplica ? Math.round(monto * ajustePct) / 100 : 0;
+  const recargo = Math.round((ajuste + (aplica ? Math.round((monto + ajuste) * (plan.recargoPorcentaje || 0)) / 100 : 0)) * 100) / 100;
   const cargo = Math.round((monto + recargo) * 100) / 100;
   const costo = Math.round(cargo * (plan.costoPorcentaje || 0)) / 100;
-  out.innerHTML = ley + (monto > 0 ? `El cliente paga con tarjeta <b>${money(cargo)}</b>${recargo > 0 ? ` (incluye recargo ${money(recargo)})` : ''} · costo del plan ${money(costo)} · entra al banco <b>${money(cargo - costo)}</b>` : '');
+  out.innerHTML = ley + (monto > 0 ? `El cliente paga con tarjeta <b>${money(cargo)}</b>${recargo > 0 ? ` (incluye recargo${ajuste > 0 ? ' y diferencia a Precio Lista' : ''} ${money(recargo)}, sale en una Nota de Débito X)` : ''} · costo del plan ${money(costo)} · entra al banco <b>${money(cargo - costo)}</b>` : '');
 }
 function actualizarTipoValorCobroVentaCC(){
   const tipoValor = document.getElementById('cvccTipoValor').value;
@@ -1218,6 +1221,8 @@ function actualizarTipoValorCobroVentaCC(){
 }
 async function abrirCobroVentaDesdeCC(ventaId, numero, saldoPendiente, moneda, clienteId){
   window.__cvccCtx = { ventaId, numero, saldoPendiente, moneda, clienteId };
+  window.ajusteTarjetaPctCC = 0;
+  if (ventaId) fetch('/api/ventas/' + ventaId + '/ajuste-tarjeta', {headers: headersAuth()}).then(r => r.ok ? r.json() : null).then(d => { if (d && window.__cvccCtx && window.__cvccCtx.ventaId === ventaId) { window.ajusteTarjetaPctCC = Number(d.pct) || 0; resumenPlanTarjetaCC(); } }).catch(() => {});
   document.getElementById('modalCobroVentaRoot').innerHTML = `
     <div class="modal-bg">
       <div class="modal">
@@ -1247,7 +1252,7 @@ async function abrirCobroVentaDesdeCC(ventaId, numero, saldoPendiente, moneda, c
         </div>
         <div class="hidden" id="cvccTarjetaWrap" style="margin-top:10px">
           <div style="margin-bottom:10px"><label>Plan de tarjeta (banco / cuotas)</label>
-            <select id="cvccTarjetaPlan" onchange="resumenPlanTarjetaCC()"><option value="">Sin plan (sin costo ni recargo)</option></select>
+            <select id="cvccTarjetaPlan" onchange="resumenPlanTarjetaCC()"><option value="">Elegí el plan (cuotas)…</option></select>
             <label style="display:none;align-items:center;gap:6px;font-weight:500;margin-top:6px" id="cvccRecargoWrap"><input type="checkbox" id="cvccAplicarRecargo" style="width:auto" checked onchange="resumenPlanTarjetaCC()"> Cobrarle el recargo al cliente</label>
             <div class="muted" id="cvccPlanResumen" style="margin-top:4px"></div></div>
           <div class="grid2">
@@ -1321,7 +1326,8 @@ async function confirmarCobroVentaCC(){
       if (!body.tarjetaLote) { errEl.textContent = 'Falta el número de lote'; return; }
       if (!body.tarjetaCupon) { errEl.textContent = 'Falta el número de cupón'; return; }
       body.tarjetaPlanId = document.getElementById('cvccTarjetaPlan').value || undefined;
-      body.aplicarRecargo = document.getElementById('cvccAplicarRecargo').checked;
+      if (!body.tarjetaPlanId) { errEl.textContent = 'Elegí el plan de la tarjeta (cuotas)'; return; }
+      body.aplicarRecargo = window.ES_ADMIN ? document.getElementById('cvccAplicarRecargo').checked : true;
     }
   }
   try{

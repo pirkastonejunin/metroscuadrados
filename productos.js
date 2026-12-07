@@ -1021,6 +1021,24 @@ async function sincronizarPrecioConsumidorFinal(db, req, productoId, precio) {
   );
 }
 
+// Medio de cobro de la lista (7/12/2026, pedido de Mato): 'tarjeta' marca a "Precio Lista", la ÚNICA lista con la que se cobra con
+// tarjeta (ya trae el recargo de las cuotas sin interés); el resto son de contado. recargoIncluidoPct: cuánto más cara es Precio Lista
+// que el contado, para que una venta cargada en esa lista comisione sobre su valor de contado. Ver recargoTarjeta.js.
+function leerMedioCobroLista(body) {
+  const out = {};
+  if (body.medioCobro !== undefined) out.medioCobro = body.medioCobro === 'tarjeta' ? 'tarjeta' : 'contado';
+  if (body.recargoIncluidoPct !== undefined) {
+    const n = Number(body.recargoIncluidoPct === '' || body.recargoIncluidoPct === null ? 0 : body.recargoIncluidoPct);
+    if (!Number.isFinite(n) || n < 0 || n > 200) throw err(400, 'El recargo incluido (%) tiene que estar entre 0 y 200.');
+    out.recargoIncluidoPct = n;
+  }
+  return out;
+}
+// Solo puede haber una lista de tarjeta por sucursal: al marcar una, las demás pasan a contado.
+async function unicaListaTarjeta(db, lista) {
+  if (lista && lista.medioCobro === 'tarjeta') await db.collection('productos_listas_precio').updateMany({ orgId: lista.orgId, _id: { $ne: lista._id }, medioCobro: 'tarjeta' }, { $set: { medioCobro: 'contado', updatedAt: new Date() } });
+}
+
 router.get('/listas-precio', authListasPrecioListado, async (req, res) => {
   try {
     if (!req.orgId) throw err(400, 'Elegí con qué organización estás trabajando.');
@@ -1048,6 +1066,7 @@ router.post('/listas-precio', authAdmin, async (req, res) => {
     // ver precioResuelto arriba — la que arma Mato para sincronizar con
     // Tiendanube, precio de Consumidor Final × Unidades por bulto).
     const formula = FORMULAS_LISTA_VALIDAS.includes((req.body || {}).formula) ? req.body.formula : 'costo_porcentaje';
+    const medio = leerMedioCobroLista(req.body || {});
     const doc = await conReintento(async () => {
       const db = await getDb();
       const ahora = new Date();
@@ -1057,9 +1076,11 @@ router.post('/listas-precio', authAdmin, async (req, res) => {
         // incluyen IVA; false = son netos y el IVA se suma; null = usar el
         // criterio por defecto de Fiscal.
         incluyeIva: typeof (req.body || {}).incluyeIva === 'boolean' ? req.body.incluyeIva : null,
+        medioCobro: 'contado', recargoIncluidoPct: 0, ...medio,
         orden: 100, orgId: req.orgId, createdAt: ahora, updatedAt: ahora
       };
       const r = await db.collection('productos_listas_precio').insertOne(nueva);
+      await unicaListaTarjeta(db, Object.assign({ _id: r.insertedId }, nueva));
       return Object.assign({ _id: r.insertedId }, nueva);
     });
     res.json(doc);
@@ -1087,6 +1108,7 @@ router.put('/listas-precio/:id', authAdmin, async (req, res) => {
       if (body.incluyeIva !== null && typeof body.incluyeIva !== 'boolean') throw err(400, 'incluyeIva tiene que ser true, false o null');
       set.incluyeIva = body.incluyeIva;
     }
+    Object.assign(set, leerMedioCobroLista(body));
     const doc = await conReintento(async () => {
       const db = await getDb();
       const match = Object.assign({ _id: id }, filtroOrg(req));
@@ -1113,7 +1135,9 @@ router.put('/listas-precio/:id', authAdmin, async (req, res) => {
       const r = await db.collection('productos_listas_precio').findOneAndUpdate(
         match, { $set: set }, { returnDocument: 'after' }
       );
-      return r && r.value !== undefined ? r.value : r;
+      const actualizada = r && r.value !== undefined ? r.value : r;
+      await unicaListaTarjeta(db, actualizada);
+      return actualizada;
     });
     if (!doc) throw err(404, 'Lista no encontrada');
     res.json(doc);

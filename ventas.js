@@ -78,7 +78,9 @@ const { exportarXlsx } = require('./importExport');
 // cheque "de terceros" en cartera. Se reusan estas dos funciones de
 // tesoreria.js (en vez de reimplementarlas) porque son lógica de
 // negocio sensible al dinero — ver la nota en tesoreria.js.
-const { aplicarMovimientoCuenta, cuentaHabilitada, calcularPlanTarjeta } = require('./tesoreria');
+const { aplicarMovimientoCuenta, cuentaHabilitada, calcularPlanTarjeta, exigirPlanTarjeta } = require('./tesoreria');
+// Cobro con tarjeta a Precio Lista + Nota de Débito X del recargo (7/12/2026) — ver recargoTarjeta.js.
+const recargoTarjeta = require('./recargoTarjeta');
 // Cuenta corriente del cliente (2/10/2026, pedido de Mato) — ver el
 // comentario grande de registrarMovimientoCuentaCorriente en clientes.js.
 const { registrarMovimientoCuentaCorriente } = require('./clientes');
@@ -2463,6 +2465,7 @@ async function procesarPagoVenta(req, id, body, reciboGrupo) {
         tarjetaCupon: normalizarTexto(body.tarjetaCupon),
         tarjetaCodigoAutorizacion: normalizarTexto(body.tarjetaCodigoAutorizacion)
       };
+      exigirPlanTarjeta(tipoValor, body.tarjetaPlanId);
     }
 
     const resultado = await conReintento(() => enTransaccion(async (db) => {
@@ -2487,7 +2490,7 @@ async function procesarPagoVenta(req, id, body, reciboGrupo) {
         chequeId = insertedId;
       } else {
         // Plan de tarjeta: al banco entra lo cobrado (más el recargo, si hay) menos el costo del plan.
-        if (tipoValor === 'tarjeta' && body.tarjetaPlanId) planTarjeta = await calcularPlanTarjeta(db, req, { planId: body.tarjetaPlanId, monto, aplicarRecargo: body.aplicarRecargo, listaPrecioId: venta.listaPrecioId || null });
+        if (tipoValor === 'tarjeta' && body.tarjetaPlanId) planTarjeta = await calcularPlanTarjeta(db, req, { planId: body.tarjetaPlanId, monto, aplicarRecargo: body.aplicarRecargo, listaPrecioId: venta.listaPrecioId || null, ajusteListaPct: (await recargoTarjeta.ajusteListaTarjeta(db, venta)).pct });
         const observacionesMovimiento = tipoValor === 'tarjeta'
           ? [nota, `Lote ${tarjetaDatos.tarjetaLote || '—'} / Cupón ${tarjetaDatos.tarjetaCupon || '—'}`, planTarjeta ? `${planTarjeta.tarjetaPlanNombre} (costo ${planTarjeta.tarjetaCostoFinanciero})` : ''].filter(Boolean).join(' — ')
           : nota;
@@ -2497,8 +2500,19 @@ async function procesarPagoVenta(req, id, body, reciboGrupo) {
         });
       }
 
+      // Lo que el cliente paga de más con tarjeta (ajuste a Precio Lista + recargo del plan) se documenta con una Nota de Débito X
+      // que nace cobrada con este mismo cobro (7/12/2026, pedido de Mato). La venta y su saldo no cambian.
+      let notaDebito = null;
+      if (planTarjeta && planTarjeta.tarjetaRecargo > 0) {
+        notaDebito = await recargoTarjeta.emitirNotaDebitoRecargo(db, req, {
+          clienteId: venta.clienteId, clienteNombre: venta.clienteNombre, vendedor: venta.vendedor, monto: planTarjeta.tarjetaRecargo,
+          moneda: venta.moneda || 'ARS', fecha, origen: venta, detalle: planTarjeta.tarjetaPlanNombre,
+          pagoBase: { cuentaTipo, cuentaId, tarjetaPlanNombre: planTarjeta.tarjetaPlanNombre }
+        });
+      }
       const pago = Object.assign(
         { tipoValor, monto, fecha, nota, usuarioNombre },
+        notaDebito ? { tarjetaNotaDebitoId: notaDebito._id, tarjetaNotaDebitoNumero: notaDebito.numero } : {},
         retenciones.length ? { retenciones, totalRetenciones } : {},
         cuentaTipo ? { cuentaTipo, cuentaId } : {},
         chequeId ? { chequeId } : {},
@@ -2529,6 +2543,22 @@ async function procesarPagoVenta(req, id, body, reciboGrupo) {
     return resultado;
   }
 }
+
+// Ajuste a Precio Lista si esta venta se cobra con tarjeta (7/12/2026): % que el cobro con tarjeta le suma (0 si ya está en Precio Lista).
+router.get('/:id/ajuste-tarjeta', authAdmin, async (req, res) => {
+  try {
+    const id = toObjectId(req.params.id);
+    if (!id) throw err(400, 'id inválido');
+    const r = await conReintento(async () => {
+      const db = await getDb();
+      const venta = await db.collection('ventas').findOne(Object.assign({ _id: id }, filtroOrg(req)));
+      if (!venta) throw err(404, 'Venta no encontrada');
+      const a = await recargoTarjeta.ajusteListaTarjeta(db, venta);
+      return { pct: a.pct || 0, listaTarjeta: a.listaTarjeta ? a.listaTarjeta.nombre : null };
+    });
+    res.json(r);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
 
 // Anti duplicado de cobros (21/10/2026): cada pantalla de cobro manda una clave única; si el mismo pedido llega dos veces
 // (doble clic, conexión lenta) el segundo no registra otro pago: espera y devuelve el resultado del primero.
@@ -2640,4 +2670,5 @@ router.servirLinkPublico = async (req, res) => {
   } catch (e) { res.status(500).send('No se pudo generar el documento'); }
 };
 
+router.proximoNumero = proximoNumero; // la usa recargoTarjeta.js para numerar la Nota de Débito del recargo
 module.exports = router;

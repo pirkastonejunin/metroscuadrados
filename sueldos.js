@@ -304,10 +304,14 @@ function mesAnterior(p) {
 }
 function inicioMes(p) { return new Date(p + '-01T00:00:00.000-03:00'); }
 // Base de comisión: total de la venta CON IVA, en pesos (la nota de crédito resta).
-function netoVenta(v) {
+// Sin recargos financieros (7/12/2026, pedido de Mato): las Notas de Débito de recargo de tarjeta no comisionan (SIN_RECARGO en
+// cada búsqueda) y una venta cargada en "Precio Lista" (la lista de tarjeta) comisiona sobre su valor de contado. Ver recargoTarjeta.js.
+const { factoresComision, totalSinRecargo } = require('./recargoTarjeta');
+const SIN_RECARGO = { recargoFinanciero: { $ne: true } };
+function netoVenta(v, factores) {
   const nc = v.tipoComprobante === 'nota_credito' ? -1 : 1;
   const usd = v.moneda === 'USD' ? (Number(v.cotizacionDolar) || 1) : 1;
-  return Number(v.total || 0) * usd * nc;
+  return totalSinRecargo(v, factores) * usd * nc;
 }
 // desde/hasta (opcionales): ventana de fechas distinta del mes completo (pagos semanales con comisión).
 async function calcularComision(db, req, emp, periodo, desde, hasta, sueldoBase) {
@@ -331,11 +335,12 @@ async function calcularComision(db, req, emp, periodo, desde, hasta, sueldoBase)
     const nombres = [...new Set([...usuarios.map(u => u.nombre), vend && vend.nombre, emp.nombre].map(n => String(n || '').trim()).filter(Boolean))];
     const reNombre = nombres.map(n => new RegExp('^\\s*' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i'));
     const ventana = desde ? { $gt: d0, $lte: d1 } : { $gte: d0, $lte: d1 };
+    const factores = await factoresComision(db);
     const lista = await db.collection('ventas').find({
-      orgId: req.orgId, estado: { $ne: 'anulada' }, fecha: ventana,
+      orgId: req.orgId, estado: { $ne: 'anulada' }, fecha: ventana, ...SIN_RECARGO,
       $or: [{ usuarioId: { $in: usuarios.map(u => u._id) } }, { usuarioId: { $exists: false }, usuarioNombre: { $in: usuarios.map(u => u.nombre) } }, { vendedor: { $in: reNombre } }]
-    }).project({ total: 1, moneda: 1, cotizacionDolar: 1, tipoComprobante: 1, esFiscal: 1, cae: 1, fiscal: 1, fiscalMoneda: 1, fiscalCotiz: 1 }).toArray();
-    lista.forEach(v => { base += netoVenta(v); if (v.tipoComprobante === 'nota_credito') nc++; else ventas++; });
+    }).project({ total: 1, moneda: 1, cotizacionDolar: 1, tipoComprobante: 1, esFiscal: 1, cae: 1, fiscal: 1, fiscalMoneda: 1, fiscalCotiz: 1, listaPrecioId: 1 }).toArray();
+    lista.forEach(v => { base += netoVenta(v, factores); if (v.tipoComprobante === 'nota_credito') nc++; else ventas++; });
     // Ventas del período con un vendedor de nombre parecido que NO se cuentan (ej. "Carlos Pérez" vs "Pérez, Carlos"): se avisa para corregirlo.
     try {
       const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim();
@@ -355,10 +360,11 @@ async function calcularComisionSucursal(db, req, emp, periodo) {
   const orgId = emp.sucursalComisionId || emp.orgId || req.orgId;
   const org = orgId ? await db.collection('organizaciones').findOne({ _id: orgId }, { projection: { nombre: 1 } }) : null;
   const pv = mesAnterior(periodo);
-  const lista = await db.collection('ventas').find({ orgId, estado: { $ne: 'anulada' }, fecha: { $gte: inicioMes(pv), $lte: finPeriodo(pv) } })
-    .project({ total: 1, moneda: 1, cotizacionDolar: 1, tipoComprobante: 1 }).toArray();
+  const factores = await factoresComision(db);
+  const lista = await db.collection('ventas').find({ orgId, estado: { $ne: 'anulada' }, fecha: { $gte: inicioMes(pv), $lte: finPeriodo(pv) }, ...SIN_RECARGO })
+    .project({ total: 1, moneda: 1, cotizacionDolar: 1, tipoComprobante: 1, listaPrecioId: 1 }).toArray();
   let base = 0, ventas = 0, nc = 0;
-  lista.forEach(v => { base += netoVenta(v); if (v.tipoComprobante === 'nota_credito') nc++; else ventas++; });
+  lista.forEach(v => { base += netoVenta(v, factores); if (v.tipoComprobante === 'nota_credito') nc++; else ventas++; });
   base = Math.max(0, r2(base));
   return { vinculado: true, tipo: 'porcentaje_sucursal', mesVentas: pv, vendedor: org ? org.nombre : 'la sucursal', pct, base, monto: r2(base * pct / 100), ventas, notasCredito: nc, avisos };
 }
@@ -397,15 +403,16 @@ async function calcularComisionVisitas(db, req, emp, periodo, hasta, sueldoBase)
   let detalleVentas = [];
   const propias = usr ? vis.filter(v => v.creadaPor && String(v.creadaPor.usuarioId) === String(usr._id)).length : 0;
   if (usr) {
+    const factores = await factoresComision(db);
     const lista = await db.collection('ventas').find({
-      orgId, estado: { $ne: 'anulada' }, fecha: { $gte: d0, $lte: d1 },
+      orgId, estado: { $ne: 'anulada' }, fecha: { $gte: d0, $lte: d1 }, ...SIN_RECARGO,
       // Cuenta la venta cuyo "Vendedor" es ella. Una venta que ella carga con otro vendedor no suma;
       // una venta sin vendedor anotado se le atribuye a quien la cargó.
       $or: [{ vendedor: new RegExp('^\\s*' + usr.nombre.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i') },
         { $and: [{ $or: [{ vendedor: { $exists: false } }, { vendedor: '' }, { vendedor: null }] }, { $or: [{ usuarioId: usr._id }, { usuarioId: { $exists: false }, usuarioNombre: usr.nombre }] }] }]
-    }).project({ total: 1, moneda: 1, cotizacionDolar: 1, tipoComprobante: 1, numero: 1, fecha: 1, clienteNombre: 1, cliente: 1 }).sort({ fecha: 1 }).toArray();
-    lista.forEach(v => { base += netoVenta(v); if (v.tipoComprobante === 'nota_credito') nc++; else ventas++; });
-    detalleVentas = lista.map(v => ({ numero: v.numero || null, fecha: v.fecha, tipo: v.tipoComprobante || '', cliente: v.clienteNombre || (v.cliente && v.cliente.nombre) || '', importe: r2(netoVenta(v)) }));
+    }).project({ total: 1, moneda: 1, cotizacionDolar: 1, tipoComprobante: 1, numero: 1, fecha: 1, clienteNombre: 1, cliente: 1, listaPrecioId: 1 }).sort({ fecha: 1 }).toArray();
+    lista.forEach(v => { base += netoVenta(v, factores); if (v.tipoComprobante === 'nota_credito') nc++; else ventas++; });
+    detalleVentas = lista.map(v => ({ numero: v.numero || null, fecha: v.fecha, tipo: v.tipoComprobante || '', cliente: v.clienteNombre || (v.cliente && v.cliente.nombre) || '', importe: r2(netoVenta(v, factores)) }));
   }
   base = Math.max(0, r2(base));
   const porVisitas = r2(hechas * M + vendidas * 2 * M), porMostrador = r2(base * pct / 100), variable = r2(porVisitas + porMostrador);

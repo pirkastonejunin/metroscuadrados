@@ -274,9 +274,18 @@ router.revertirEgresoPago = revertirEgresoPago;
 // financiero (y el recargo como ingreso financiero) en el Estado de resultados.
 // -----------------------------------------------------------------------
 function redondear2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
-async function calcularPlanTarjeta(db, req, { planId, monto, aplicarRecargo, listaPrecioId }) {
+// Con tarjeta el plan es obligatorio (así el recargo del plan nunca se olvida). Para cobrar sin recargo hay que elegirlo a
+// propósito, y eso solo lo puede hacer el Administrador.
+function exigirPlanTarjeta(tipoValor, planId) {
+  if (tipoValor === 'tarjeta' && !planId) throw err(400, 'Elegí el plan de la tarjeta (cuotas): con tarjeta el plan es obligatorio.');
+}
+router.exigirPlanTarjeta = exigirPlanTarjeta;
+function esAdministrador(req) { return !!(req && req.usuario && req.usuario.rol && req.usuario.rol.protegido); }
+
+async function calcularPlanTarjeta(db, req, { planId, monto, aplicarRecargo, listaPrecioId, ajusteListaPct }) {
   const pid = planId ? toObjectId(planId) : null;
   if (!pid) return null;
+  if (aplicarRecargo === false && !esAdministrador(req)) throw err(403, 'Solo el Administrador puede cobrar con tarjeta sin el recargo.');
   const plan = await db.collection('tarjetas_planes').findOne(Object.assign({ _id: pid }, req.orgId ? { orgId: req.orgId } : {}));
   if (!plan) throw err(400, 'El plan de tarjeta elegido no existe (o no es de esta sucursal).');
   if (planVencido(plan)) throw err(400, `El plan "${plan.tarjeta} — ${plan.nombre}" venció el ${plan.vigenteHasta.split('-').reverse().join('/')}.`);
@@ -285,15 +294,21 @@ async function calcularPlanTarjeta(db, req, { planId, monto, aplicarRecargo, lis
     throw err(400, `El plan "${plan.tarjeta} — ${plan.nombre}" no está habilitado para la lista de precios de esta venta.`);
   }
   const recargoPct = aplicarRecargo === false ? 0 : (Number(plan.recargoPorcentaje) || 0);
-  const recargo = redondear2(monto * recargoPct / 100);
+  // Primero se lleva el monto a precio de lista (si la venta era de una lista contado) y sobre eso va el recargo del plan.
+  const ajustePct = aplicarRecargo === false ? 0 : (Number(ajusteListaPct) || 0);
+  const ajuste = redondear2(monto * ajustePct / 100);
+  const recargoPlan = redondear2((monto + ajuste) * recargoPct / 100);
+  // tarjetaRecargo = TODO lo que el cliente paga de más (ajuste a lista + recargo del plan): es ingreso financiero y no cancela deuda.
+  const recargo = redondear2(ajuste + recargoPlan);
   const cargoTotal = redondear2(monto + recargo);
   const costoPct = Number(plan.costoPorcentaje) || 0;
   const costo = redondear2(cargoTotal * costoPct / 100);
-  return {
+  return Object.assign({
     tarjetaPlanId: plan._id, tarjetaPlanNombre: `${plan.tarjeta} — ${plan.nombre}`, tarjetaPlanLeyenda: plan.leyenda || '', tarjetaCuotas: plan.cuotas || 1,
     tarjetaCostoPorcentaje: costoPct, tarjetaRecargoPorcentaje: recargoPct, tarjetaRecargo: recargo,
     tarjetaTotalCobrado: cargoTotal, tarjetaCostoFinanciero: costo, tarjetaIngresoNeto: redondear2(cargoTotal - costo)
-  };
+  }, ajuste > 0 ? { tarjetaAjusteListaPorcentaje: ajustePct, tarjetaAjusteLista: ajuste, tarjetaRecargoPlan: recargoPlan } : {},
+  aplicarRecargo === false ? { tarjetaSinRecargo: true, tarjetaSinRecargoPor: (req.usuario && req.usuario.nombre) || '' } : {});
 }
 router.calcularPlanTarjeta = calcularPlanTarjeta;
 
@@ -1214,6 +1229,7 @@ function normalizarValorRecibo(v, fechaDefecto) {
     };
     if (!out.tarjetaDatos.tarjetaLote) throw err(400, 'Falta el número de lote.');
     if (!out.tarjetaDatos.tarjetaCupon) throw err(400, 'Falta el número de cupón.');
+    exigirPlanTarjeta(tipoValor, out.tarjetaPlanId);
   }
   return out;
 }
@@ -1265,6 +1281,11 @@ async function cobroCuentaVariosMedios(req, res) {
           motivo: `Cobro a cuenta — ${clienteNombre}`, observaciones: obs, origen: 'cobro_cuenta', fecha
         });
         Object.assign(d, { tesoId: m._id, cuentaTipo: v.cuentaTipo, cuentaId: v.cuentaId }, v.tarjetaDatos || {}, plan || {});
+        // Recargo de tarjeta → Nota de Débito X ya cobrada (7/12/2026, ver recargoTarjeta.js).
+        if (plan && plan.tarjetaRecargo > 0) {
+          const nd = await require('./recargoTarjeta').emitirNotaDebitoRecargo(db, req, { clienteId, clienteNombre, monto: plan.tarjetaRecargo, moneda, fecha, detalle: plan.tarjetaPlanNombre, pagoBase: { cuentaTipo: v.cuentaTipo, cuentaId: v.cuentaId, tarjetaPlanNombre: plan.tarjetaPlanNombre } });
+          if (nd) Object.assign(d, { tarjetaNotaDebitoId: nd._id, tarjetaNotaDebitoNumero: nd.numero });
+        }
       }
       detalle.push(d);
     }
@@ -1340,6 +1361,7 @@ router.post('/cobros-cuenta-cliente', authOperar, async (req, res) => {
       };
       if (!tarjetaDatos.tarjetaLote) throw err(400, 'Falta el número de lote.');
       if (!tarjetaDatos.tarjetaCupon) throw err(400, 'Falta el número de cupón.');
+      exigirPlanTarjeta(tipoValor, body.tarjetaPlanId);
     }
 
     const resultado = await conReintento(() => enTransaccion(async (db) => {
@@ -1373,11 +1395,15 @@ router.post('/cobros-cuenta-cliente', authOperar, async (req, res) => {
         movimientoId = movimiento._id;
       }
 
+      let notaDebito = null;
+      if (planTarjeta && planTarjeta.tarjetaRecargo > 0) {
+        notaDebito = await require('./recargoTarjeta').emitirNotaDebitoRecargo(db, req, { clienteId, clienteNombre, monto: planTarjeta.tarjetaRecargo, moneda, fecha, detalle: planTarjeta.tarjetaPlanNombre, pagoBase: { cuentaTipo, cuentaId, tarjetaPlanNombre: planTarjeta.tarjetaPlanNombre } });
+      }
       const movCC = await registrarMovimientoCuentaCorriente(db, req, {
         clienteId, clienteNombre, tipo: 'credito', monto: monto + totalRetenciones, moneda,
         concepto: 'Cobro a cuenta', origen: 'cobro_cuenta', chequeId,
         observaciones: [nota, retenciones.length ? 'Incluye retenciones: ' + retenciones.map(r => `${r.tipoNombre} $${r.monto}`).join(', ') : ''].filter(Boolean).join(' — '),
-        fecha, extra: Object.assign({ tipoValor, reciboTipo: chequeId ? 'cheque' : 'movimiento', reciboId: chequeId || movimientoId }, planTarjeta || {})
+        fecha, extra: Object.assign({ tipoValor, reciboTipo: chequeId ? 'cheque' : 'movimiento', reciboId: chequeId || movimientoId }, planTarjeta || {}, notaDebito ? { tarjetaNotaDebitoId: notaDebito._id, tarjetaNotaDebitoNumero: notaDebito.numero } : {})
       });
       // Las retenciones quedan indexadas con la referencia del recibo (para
       // poder mostrarlas al imprimirlo) — ver GET /recibo-cuenta/:tipo/:id.
@@ -1467,6 +1493,15 @@ router.post('/cobranzas/:id/anular', authOperar, async (req, res) => {
         if (cuentaRev.tesoId) await db.collection('tesoreria_movimientos').updateOne({ _id: cuentaRev.tesoId }, { $set: { anulado: true } });
       }
 
+      // --- 1b) La Nota de Débito del recargo de tarjeta (si hubo) se anula junto con el cobro (7/12/2026).
+      {
+        const rt = require('./recargoTarjeta');
+        const nds = [];
+        if (venta && pagoIdx >= 0 && venta.pagos[pagoIdx].tarjetaNotaDebitoId) nds.push(venta.pagos[pagoIdx].tarjetaNotaDebitoId);
+        if (mov.tarjetaNotaDebitoId) nds.push(mov.tarjetaNotaDebitoId);
+        (Array.isArray(mov.valores) ? mov.valores : []).forEach(v => { if (v.tarjetaNotaDebitoId) nds.push(v.tarjetaNotaDebitoId); });
+        for (const ndId of nds) await rt.anularNotaDebitoRecargo(db, reqOrg, ndId, motivo);
+      }
       // --- 2) La venta: el cobro queda marcado como anulado y se recalcula lo cobrado / el saldo.
       if (venta) {
         const pagos = venta.pagos.map((p, i) => i === pagoIdx ? Object.assign({}, p, { anulado: true, anuladoEn: ahora, anuladoMotivo: motivo }) : p);

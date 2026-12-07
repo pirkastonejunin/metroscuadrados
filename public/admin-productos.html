@@ -1393,7 +1393,7 @@ function renderListasPrecioModal(){
   cont.innerHTML = `
     <div style="overflow-x:auto">
     <table>
-      <thead><tr><th>Nombre</th><th>% sobre costo</th><th>Aplica a</th><th>Cálculo</th><th>Precios</th><th>Estado</th><th></th></tr></thead>
+      <thead><tr><th>Nombre</th><th>% sobre costo</th><th>Aplica a</th><th>Cálculo</th><th>Precios</th><th title="Con qué lista se cobra con tarjeta. Las demás son de contado.">Cobro</th><th>Estado</th><th></th></tr></thead>
       <tbody>
         ${listasPrecioModalCache.map(l => {
           const nombreEsc = escapeHtml(l.nombre).replace(/'/g,"\\'");
@@ -1423,6 +1423,13 @@ function renderListasPrecioModal(){
                 <option value="si" ${l.incluyeIva===true?'selected':''}>Incluyen IVA</option>
                 <option value="no" ${l.incluyeIva===false?'selected':''}>Son netos (+ IVA)</option>
               </select>
+            </td>
+            <td style="white-space:nowrap">
+              <select style="width:120px" title="Tarjeta = Precio Lista: con tarjeta se cobra siempre a esta lista (si la venta se cargó en otra, al cobrar se suma la diferencia). Las demás son de contado." onchange="cambiarMedioCobroLista('${l._id}', this.value)">
+                <option value="contado" ${l.medioCobro!=='tarjeta'?'selected':''}>Contado</option>
+                <option value="tarjeta" ${l.medioCobro==='tarjeta'?'selected':''}>Tarjeta</option>
+              </select>
+              ${l.medioCobro==='tarjeta' ? `<input type="number" step="0.01" min="0" value="${l.recargoIncluidoPct||0}" style="width:70px" title="Cuánto más cara es esta lista que el contado (%). Las ventas cargadas en esta lista comisionan sobre su valor de contado." onchange="cambiarRecargoIncluidoLista('${l._id}', this.value)"><span class="muted"> % incl.</span>` : ''}
             </td>
             <td><span class="pill ${l.activa!==false?'activo':'inactivo'}">${l.activa!==false?'Activa':'Inactiva'}</span></td>
             <td style="white-space:nowrap">
@@ -1487,6 +1494,23 @@ async function cambiarIncluyeIvaLista(id, valor){
     alert(e.message);
     await cargarListasPrecioModal();
   }
+}
+
+// Medio de cobro de la lista (7/12/2026): una sola lista "Tarjeta" (Precio Lista) por sucursal; el % incluido se usa para comisiones.
+async function cambiarMedioCobroLista(id, valor){
+  try{
+    const r = await fetch(BASE + '/listas-precio/' + id, {method:'PUT', headers: headersAuthJson(), body: JSON.stringify({medioCobro: valor})});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'Error');
+  }catch(e){ alert(e.message); }
+  await cargarListasPrecioModal();
+}
+async function cambiarRecargoIncluidoLista(id, valor){
+  try{
+    const r = await fetch(BASE + '/listas-precio/' + id, {method:'PUT', headers: headersAuthJson(), body: JSON.stringify({recargoIncluidoPct: Number(valor)||0})});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'Error');
+  }catch(e){ alert(e.message); await cargarListasPrecioModal(); }
 }
 
 async function editarPorcentajeLista(id, valor){

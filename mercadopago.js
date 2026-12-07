@@ -435,14 +435,24 @@ function numeroVenta(v) { return `${v.letra || (v.tipoComprobante === 'fiscal' ?
 // Plan de tarjeta elegido al cobrar con Point/link (17/10/2026, pedido de Mato): a la terminal / al link va el monto MÁS el recargo
 // del plan (el cliente absorbe el costo si así está configurado). Lo que cancela deuda sigue siendo el monto sin recargo, el recargo
 // se registra como ingreso financiero y el costo es el REAL que informa Mercado Pago (no el cargado en el plan).
-async function planParaCobro(db, req, planId, monto) {
-  if (!planId) return null;
-  const pl = await require('./tesoreria').calcularPlanTarjeta(db, req, { planId, monto });
+// Ajuste a precio de lista (7/12/2026): si la venta se cargó en una lista contado, al cobrar con tarjeta se suma la diferencia
+// a precio de lista (ver recargoTarjeta.ajusteListaTarjeta) y sobre eso el recargo del plan. Con Point el plan es obligatorio.
+async function planParaCobro(db, req, planId, monto, venta) {
+  const tes = require('./tesoreria');
+  if (!planId) {
+    // Sin planes cargados para Point se sigue cobrando en un pago, como antes; si hay planes, elegir uno es obligatorio.
+    const hay = await db.collection('tarjetas_planes').countDocuments({ orgId: req.orgId, tarjeta: CANAL_TARJETA.point, activo: { $ne: false } });
+    if (hay) throw err(400, 'Elegí el plan de pago (cuotas): con tarjeta el plan es obligatorio.');
+    return null;
+  }
+  const ajusteListaPct = venta ? (await require('./recargoTarjeta').ajusteListaTarjeta(db, venta)).pct : 0;
+  const pl = await tes.calcularPlanTarjeta(db, req, { planId, monto, ajusteListaPct, listaPrecioId: venta ? (venta.listaPrecioId || null) : undefined });
   if (!pl) throw err(400, 'El plan elegido no existe.');
   return pl;
 }
 function camposPlanCobro(pl) {
-  return pl ? { planId: pl.tarjetaPlanId, planNombre: pl.tarjetaPlanNombre, planCuotas: pl.tarjetaCuotas, recargoPorcentaje: pl.tarjetaRecargoPorcentaje, recargo: pl.tarjetaRecargo, montoCobrar: pl.tarjetaTotalCobrado } : {};
+  return pl ? Object.assign({ planId: pl.tarjetaPlanId, planNombre: pl.tarjetaPlanNombre, planCuotas: pl.tarjetaCuotas, recargoPorcentaje: pl.tarjetaRecargoPorcentaje, recargo: pl.tarjetaRecargo, montoCobrar: pl.tarjetaTotalCobrado },
+    pl.tarjetaAjusteLista ? { ajusteListaPorcentaje: pl.tarjetaAjusteListaPorcentaje, ajusteLista: pl.tarjetaAjusteLista } : {}) : {};
 }
 
 // Planes ofrecibles al cobrar (activos y vigentes) para el canal Point / link, con el recargo ya calculado sobre el monto.
@@ -479,10 +489,15 @@ router.get('/planes-cobro', authCobro, async (req, res) => {
     const db = await getDb();
     const lista = await db.collection('tarjetas_planes').find({ orgId: req.orgId, tarjeta: CANAL_TARJETA[canal], activo: { $ne: false } }).sort({ cuotas: 1 }).toArray();
     const hoyAR = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+    // Diferencia a Precio Lista si la venta se cargó en una lista de contado (7/12/2026, ver recargoTarjeta.js).
+    let ajustePct = 0;
+    const ventaId = toObjectId(req.query.ventaId);
+    if (ventaId) { const v = await db.collection('ventas').findOne(Object.assign({ _id: ventaId }, filtroOrg(req))); if (v) ajustePct = (await require('./recargoTarjeta').ajusteListaTarjeta(db, v)).pct || 0; }
+    const ajuste = Math.round(monto * ajustePct) / 100;
     res.json(lista.filter(p => !p.vigenteHasta || hoyAR <= p.vigenteHasta).map(p => {
       const pct = Number(p.recargoPorcentaje) || 0;
-      const recargo = Math.round(monto * pct) / 100;
-      return { _id: p._id, nombre: p.nombre, cuotas: p.cuotas || 1, recargoPorcentaje: pct, recargo, total: Math.round((monto + recargo) * 100) / 100 };
+      const recargo = Math.round((ajuste + Math.round((monto + ajuste) * pct) / 100) * 100) / 100;
+      return { _id: p._id, nombre: p.nombre, cuotas: p.cuotas || 1, recargoPorcentaje: pct, ajusteListaPorcentaje: ajustePct, ajusteLista: ajuste, recargo, total: Math.round((monto + recargo) * 100) / 100 };
     }));
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
@@ -500,7 +515,10 @@ async function crearLink(req, res) {
     // al cliente hasta la mayor cantidad de cuotas marcada como "Ofrecer" en el canal Link de pago; son sin interés (a cargo del vendedor, según la
     // configuración de Checkout en Mercado Pago) y el costo real queda registrado aparte al acreditarse el cobro.
     const plan = null;
-    const aCobrar = monto;
+    // El link va siempre a precio de lista: si la venta es de una lista contado, se le suma la diferencia (recargo financiero).
+    const ajustePct = esCuenta ? 0 : (await require('./recargoTarjeta').ajusteListaTarjeta(db, venta)).pct;
+    const ajuste = redondear(monto * ajustePct / 100);
+    const aCobrar = redondear(monto + ajuste);
     const planesLink = await db.collection('tarjetas_planes').find({ orgId: req.orgId, tarjeta: CANAL_TARJETA.link, activo: { $ne: false } }).project({ cuotas: 1 }).toArray();
     const maxCuotas = planesLink.reduce((m, p) => Math.max(m, Number(p.cuotas) || 1), 0) || 1;
     const cobroId = new ObjectId();
@@ -517,6 +535,7 @@ async function crearLink(req, res) {
     const link = pref.init_point;
     if (!link) throw err(502, 'Mercado Pago no devolvió el link de pago.');
     const doc = { _id: cobroId, orgId: req.orgId, ventaId: esCuenta ? null : venta._id, clienteId: esCuenta ? cliente._id : (venta.clienteId || null), clienteNombre: esCuenta ? clienteNombre : (venta.clienteNombre || ''), aCuenta: esCuenta, tipo: 'link', externalReference: ref, monto, estado: 'pendiente', ...camposPlanCobro(plan),
+      ...(ajuste > 0 ? { planId: null, planNombre: `Ajuste a precio de lista (${ajustePct}%)`, planCuotas: 1, recargoPorcentaje: 0, recargo: ajuste, montoCobrar: aCobrar, ajusteListaPorcentaje: ajustePct } : {}),
       preferenciaId: pref.id, linkUrl: link, venceEn: vence, usuarioNombre: (req.usuario && req.usuario.nombre) || '', createdAt: hoy, updatedAt: hoy };
     await db.collection('mp_cobros').insertOne(doc);
     // teléfono del cliente para abrir WhatsApp directo con el link (si está cargado)
@@ -542,7 +561,7 @@ async function crearPoint(req, res) {
     // Point (26/10/2026): por un convenio las cuotas de la terminal son todas sin interés (no se configuran en Mercado Pago), así que el
     // recargo lo define el sistema: se elige el plan al cobrar y a la terminal va el monto + el recargo de ese plan (0 % si no tiene interés).
     // El costo real (comisión + costo de las cuotas) se registra al acreditarse el pago.
-    const plan = await planParaCobro(db, req, req.body && req.body.planId, monto);
+    const plan = await planParaCobro(db, req, req.body && req.body.planId, monto, esCuenta ? null : venta);
     const aCobrar = plan ? plan.tarjetaTotalCobrado : monto;
     const cobroId = new ObjectId();
     const ref = 'pn-' + String(cobroId);
@@ -700,10 +719,12 @@ async function registrarCobroACuenta(db, cfg, cobro, info) {
       motivo: 'Impuestos y retenciones Mercado Pago', observaciones: `Cobro a cuenta ${clienteNombre} · pago ${info.paymentId}`, origen: 'manual', fecha, omitirPermiso: true
     });
   }
+  // Recargo cobrado → Nota de Débito X ya cobrada (7/12/2026, ver recargoTarjeta.js).
+  const ndCuenta = recargoCobrado > 0 ? await require('./recargoTarjeta').emitirNotaDebitoRecargo(db, reqFalso, { clienteId: cliente._id, clienteNombre, monto: recargoCobrado, moneda: 'ARS', fecha, detalle: cobro.planNombre || 'Mercado Pago', pagoBase: { cuentaTipo: 'banco', cuentaId: cfg.bancoId, mercadoPagoId: info.paymentId } }) : null;
   await registrarMovimientoCuentaCorriente(db, reqFalso, {
     clienteId: cliente._id, clienteNombre, tipo: 'credito', monto: aplicado, moneda: 'ARS',
     concepto: 'Cobro a cuenta', origen: 'cobro_cuenta', chequeId: null, observaciones: nota, fecha,
-    extra: Object.assign({ tipoValor: esTarjeta ? 'tarjeta' : 'cuenta', reciboTipo: 'movimiento', reciboId: mov._id },
+    extra: Object.assign({ tipoValor: esTarjeta ? 'tarjeta' : 'cuenta', reciboTipo: 'movimiento', reciboId: mov._id }, ndCuenta ? { tarjetaNotaDebitoId: ndCuenta._id, tarjetaNotaDebitoNumero: ndCuenta.numero } : {},
       recargoCobrado > 0 ? { tarjetaPlanId: cobro.planId, tarjetaPlanNombre: cobro.planNombre, tarjetaCuotas: cobro.planCuotas, tarjetaRecargoPorcentaje: cobro.recargoPorcentaje, tarjetaRecargo: recargoCobrado, tarjetaTotalCobrado: monto } : {})
   });
 }
@@ -754,8 +775,10 @@ async function registrarCobroEnVenta(db, cfg, cobro, info) {
   const yaEnVenta = (venta.pagos || []).some(x => x.mercadoPagoId && String(x.mercadoPagoId) === String(info.paymentId));
   const totalCobrado = (venta.totalCobrado || 0) + aplicado;
   const saldoPendiente = Math.max(0, redondear(venta.total - totalCobrado - (venta.totalAcreditado || 0)));
+  const ndVenta = (!yaEnVenta && recargoCobrado > 0) ? await require('./recargoTarjeta').emitirNotaDebitoRecargo(db, reqFalso, { clienteId: venta.clienteId, clienteNombre: venta.clienteNombre, vendedor: venta.vendedor, monto: recargoCobrado, moneda: 'ARS', fecha, origen: venta, detalle: cobro.planNombre || 'Mercado Pago', pagoBase: { cuentaTipo: 'banco', cuentaId: cfg.bancoId, mercadoPagoId: info.paymentId } }) : null;
   if (!yaEnVenta) await db.collection('ventas').updateOne({ _id: venta._id }, {
     $push: { pagos: { tipoValor, monto: aplicado, fecha, nota, usuarioNombre: 'Mercado Pago', cuentaTipo: 'banco', cuentaId: cfg.bancoId, mercadoPagoId: info.paymentId,
+      ...(ndVenta ? { tarjetaNotaDebitoId: ndVenta._id, tarjetaNotaDebitoNumero: ndVenta.numero } : {}),
       ...(recargoCobrado > 0 ? { tarjetaPlanId: cobro.planId, tarjetaPlanNombre: cobro.planNombre, tarjetaCuotas: cobro.planCuotas, tarjetaRecargoPorcentaje: cobro.recargoPorcentaje, tarjetaRecargo: recargoCobrado, tarjetaTotalCobrado: monto } : {}) } },
     $set: { totalCobrado, saldoPendiente, updatedAt: new Date() }
   });
