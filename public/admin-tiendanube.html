@@ -180,6 +180,7 @@
     </div>
 
     <div id="tabStock" class="hidden">
+      <div class="card" id="autoSt"><span class="muted">Cargando sincronización automática…</span></div>
       <div class="card">
         <div class="row"><div><button class="btn" id="btnSt" onclick="cargarStock()">Comparar stock con Tiendanube</button></div></div>
         <div class="muted" style="margin-top:8px">El stock que va a la tienda es la <b>suma de todos los depósitos</b> (Junín + Colomé) menos lo comprometido en pedidos. Primero se compara; no se cambia nada hasta que tildes y envíes. Los productos con stock ilimitado en Tiendanube no se tildan solos (al enviarlos pasan a stock controlado).</div>
@@ -279,6 +280,7 @@ function cambiarTab(t){
   document.getElementById('tabBtnVinculos').classList.toggle('active', t === 'vinculos'); document.getElementById('tabBtnPendientes').classList.toggle('active', t === 'pendientes');
   if (t === 'vinculos' && !DV) cargarVinculos();
   if (t === 'publicar' && !DB) cargarPublicar();
+  if (t === 'stock') cargarAuto();
 }
 
 // ---------------------------------------------------------------- Vínculos y precios
@@ -472,6 +474,38 @@ async function publicar(){
   }
   prog.innerHTML = '<span class="ok-msg">' + ok + ' productos creados sin publicar (' + fotos + ' con fotos).</span>' + (fallos.length ? '<div class="err" style="font-size:12px">No se crearon ' + fallos.length + ': ' + fallos.slice(0, 10).map(x => esc(x.sku) + ' (' + esc(x.motivo) + ')').join('; ') + '</div>' : '') + '<div class="muted">Revisalos en Tiendanube y publicalos desde ahí. Ya quedaron vinculados con el sistema.</div>';
   btn.disabled = false; DV = null;
+}
+
+// ---------------------------------------------------------------- Stock automático
+const hora = d => d ? new Date(d).toLocaleString('es-AR', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—';
+async function cargarAuto(){
+  const box = document.getElementById('autoSt');
+  try{
+    const r = await fetch('/api/tiendanube-vinculo/stock/auto', {headers: H()}); const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    pintarAuto(d);
+  }catch(e){ box.innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
+}
+function pintarAuto(d){
+  const box = document.getElementById('autoSt');
+  const est = !d.activo ? '<span class="pill inactivo">Apagada</span>' : (d.funcionando ? '<span class="pill activo">Automática</span>' : '<span class="pill inactivo">Sin configurar en el servidor</span>');
+  const det = 'Último control: ' + hora(d.ultimoCiclo) + (d.tiempoReal ? ' · al instante con cada movimiento' : ' · cada minuto') + ' · ' + N(d.vinculados - d.ilimitados) + ' productos controlados';
+  const ult = (d.ultimos || []).map(x => esc(x.sku) + ' → ' + N(x.enviado) + ' (' + hora(x.enviadoEn) + ')').join(' · ');
+  const errs = (d.errores || []).map(x => esc(x.sku) + ': ' + esc(x.error)).join(' · ');
+  box.innerHTML = '<div class="row" style="align-items:center;gap:10px"><b>Stock automático</b> ' + est
+    + '<button class="btn secondary small" onclick="toggleAuto(' + (!d.activo) + ')">' + (d.activo ? 'Apagar' : 'Prender') + '</button>'
+    + (d.activo ? '<button class="btn secondary small" onclick="autoAhora()">Sincronizar ahora</button>' : '') + '<button class="btn secondary small" onclick="cargarAuto()">Actualizar</button></div>'
+    + '<div class="muted" style="margin-top:6px" title="Cada venta, remito, compra, producción, ajuste o movimiento entre depósitos se refleja solo en Tiendanube (Junín + Colomé, menos lo comprometido). Si la tienda no responde, se reintenta sin frenar el sistema.">' + det + '</div>'
+    + (ult ? '<div class="muted" style="font-size:12px;margin-top:4px">Últimos enviados: ' + ult + '</div>' : '')
+    + (d.conError ? '<div class="err" style="font-size:12px;margin-top:4px">' + N(d.conError) + ' pendientes por error (se reintentan solos): ' + errs + '</div>' : '')
+    + (d.ultimoError ? '<div class="err" style="font-size:12px;margin-top:4px">Último error general (' + hora(d.ultimoError.cuando) + '): ' + esc(d.ultimoError.mensaje) + '</div>' : '');
+}
+async function toggleAuto(on){
+  try{ const r = await fetch('/api/tiendanube-vinculo/stock/auto', {method:'POST', headers: H(), body: JSON.stringify({activo: on})}); const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error'); pintarAuto(d); }
+  catch(e){ document.getElementById('autoSt').insertAdjacentHTML('beforeend', '<div class="err">' + esc(e.message) + '</div>'); }
+}
+async function autoAhora(){
+  try{ const r = await fetch('/api/tiendanube-vinculo/stock/auto/ahora', {method:'POST', headers: H()}); const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error'); setTimeout(cargarAuto, 8000); document.getElementById('autoSt').insertAdjacentHTML('beforeend', '<div class="ok-msg">Sincronizando… en unos segundos se actualiza este cuadro.</div>'); }
+  catch(e){ document.getElementById('autoSt').insertAdjacentHTML('beforeend', '<div class="err">' + esc(e.message) + '</div>'); }
 }
 
 // ---------------------------------------------------------------- Stock

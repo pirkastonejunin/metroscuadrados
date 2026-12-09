@@ -549,11 +549,27 @@ router.post('/stock/enviar', auth, async (req, res) => {
         const r = await tnFetch(store, '/products/' + Number(it.productId) + '/variants/' + Number(it.variantId), { method: 'PUT', body: JSON.stringify({ stock: cantidad, stock_management: true }) });
         if (!r.ok) { resultados.push({ sku, ok: false, motivo: 'Tiendanube respondió ' + r.status }); await sleep(600); continue; }
         resultados.push({ sku, ok: true, stock: cantidad });
+        await require('./tnStockAuto').registrarEnvioManual(db, pid, cantidad);
         await sleep(600);
       } catch (e) { resultados.push({ sku, ok: false, motivo: e.message }); }
     }
     res.json({ resultados });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Stock automático (ver tnStockAuto.js): estado, prender/apagar y "sincronizar ahora".
+router.get('/stock/auto', auth, async (req, res) => {
+  try { res.json(await require('./tnStockAuto').resumen(await getDb())); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+router.post('/stock/auto', auth, async (req, res) => {
+  try {
+    const auto = require('./tnStockAuto');
+    await auto.setActivo(await getDb(), (req.body || {}).activo !== false, req.usuario && (req.usuario.nombre || req.usuario.email) || null);
+    res.json(await auto.resumen(await getDb()));
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+router.post('/stock/auto/ahora', auth, async (req, res) => {
+  try { await require('./tnStockAuto').ahora(); res.json({ ok: true }); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 router.get('/estado', auth, async (req, res) => {
@@ -562,4 +578,5 @@ router.get('/estado', auth, async (req, res) => {
     res.json({ vinculados: await db.collection('productos_catalogo').countDocuments(Object.assign({ activo: { $ne: false }, skuTiendanube: { $exists: true, $ne: '' } }, filtroOrg(req))) });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
+router.helpers = { productosTienda, stockDisponible, tiendaConfig, tnFetch, K };
 module.exports = router;
