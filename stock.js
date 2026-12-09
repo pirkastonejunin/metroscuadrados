@@ -406,7 +406,14 @@ router.post('/recalcular-comprometido', authAdmin, async (req, res) => {
       // Incluye todas las ventas pendientes de entrega, tengan o no la marca de "reservada" y sean cargadas acá o importadas de Dux.
     const filtroV = Object.assign({ estado: { $in: ['pendiente', 'parcialmente_entregada'] }, canceladaPorNota: { $ne: true }, tipoComprobante: { $nin: ['nota_credito', 'nota_debito'] } }, fOrg);
       if (productoId) filtroV['items.productoId'] = productoId;
-      const ventas = await db.collection('ventas').find(filtroV).project({ items: 1, depositoId: 1, orgId: 1, stockComprometido: 1, numero: 1, numeroOriginal: 1, clienteNombre: 1, estado: 1 }).toArray();
+      // El depósito es compartido entre sucursales y en Stock cada fila suma lo comprometido por TODAS (ver sumarComprometidoDeOtras), así
+      // que el recálculo compara contra las ventas y filas de todas las sucursales (9/12/2026, pedido de Mato: LAJA mostraba 74,2 con ventas
+      // por 37,1 y "Recalcular" no lo corregía porque el sobrante estaba en una fila de otra sucursal o sin sucursal). Vincular productos,
+      // reasignar depósitos y marcar reservas sigue siendo solo para las ventas de la sucursal actual.
+      const filtroTodas = Object.assign({}, filtroV); delete filtroTodas.orgId;
+      const ventasTodas = await db.collection('ventas').find(filtroTodas).project({ items: 1, depositoId: 1, orgId: 1, stockComprometido: 1, numero: 1, numeroOriginal: 1, clienteNombre: 1, estado: 1 }).toArray();
+      const esPropia = v => todas || !fOrg.orgId || String(v.orgId) === String(fOrg.orgId);
+      const ventas = ventasTodas.filter(esPropia);
       // Ítems sin producto vinculado (típico de Dux): se vinculan por SKU/código, o por nombre exacto si es único (10/11/2026)
       const norm = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
       let vinculados = 0; const ventasVinculadas = new Set();
@@ -422,21 +429,22 @@ router.post('/recalcular-comprometido', authAdmin, async (req, res) => {
         }
       }
       const conPendiente = v => (v.items || []).some(it => it.productoId && (it.cantidad || 0) - (it.cantidadEntregada || 0) - (it.cantidadAcreditada || 0) - (it.cantidadCerrada || 0) > 0);
-      const ventasSinReserva = ventas.filter(v => !v.stockComprometido && conPendiente(v)).length;
+      const ventasSinReserva = ventasTodas.filter(v => !v.stockComprometido && conPendiente(v)).length;
       // Lo comprometido sin depósito va contra el depósito Junín de su sucursal (15/10/2026, pedido de Mato).
+      // Se calcula siempre (igual que el detalle de "comprometido"), pero el depósito de la venta se guarda solo en el recálculo general
+      // de la sucursal propia: cambiar el depósito de una venta afecta a todos sus productos.
       const juninPorOrg = new Map();
-      // (solo en el recálculo general: cambiar el depósito de una venta afecta a todos sus productos)
-      for (const v of (productoId ? [] : ventas)) {
+      for (const v of ventasTodas) {
         const k0 = String(v.orgId);
         if (!v.depositoId && !juninPorOrg.has(k0)) {
           const d = await db.collection('depositos').findOne({ orgId: v.orgId, activo: { $ne: false }, nombre: /jun[ií]n/i });
           juninPorOrg.set(k0, d ? d._id : null);
         }
-        if (!v.depositoId && juninPorOrg.get(k0)) v.depositoId = juninPorOrg.get(k0), v._reasignada = true;
+        if (!v.depositoId && juninPorOrg.get(k0)) v.depositoId = juninPorOrg.get(k0), v._reasignada = !productoId && esPropia(v);
       }
       const esperado = new Map();
       const k = (o, p, d) => `${o}|${p}|${d == null ? 'null' : d}`;
-      for (const v of ventas) for (const it of (v.items || [])) {
+      for (const v of ventasTodas) for (const it of (v.items || [])) {
         if (!it.productoId) continue;
         if (productoId && String(it.productoId) !== String(productoId)) continue;
         const pend = Math.max(0, (it.cantidad || 0) - (it.cantidadEntregada || 0) - (it.cantidadAcreditada || 0) - (it.cantidadCerrada || 0));
@@ -445,13 +453,13 @@ router.post('/recalcular-comprometido', authAdmin, async (req, res) => {
         const e = esperado.get(key) || { orgId: v.orgId, productoId: it.productoId, depositoId: v.depositoId || null, cantidad: 0 };
         e.cantidad += pend; esperado.set(key, e);
       }
-      const filtroS = Object.assign({}, fOrg);
-      if (productoId) filtroS.productoId = productoId;
-      const filas = await db.collection('stock_actual').find(filtroS).toArray();
+      // Filas de todas las sucursales (y las que quedaron sin sucursal) que tengan algo comprometido o alguna venta que las explique.
+      const filtroS = productoId ? { productoId } : {};
+      const filas = await db.collection('stock_actual').find(filtroS).project({ orgId: 1, productoId: 1, depositoId: 1, cantidadComprometida: 1 }).toArray();
       const cambios = [];
       for (const f of filas) {
         const key = k(f.orgId, f.productoId, f.depositoId);
-        const exp = esperado.get(key); esperado.delete(key);
+        const exp = esperado.get(key); esperado.delete(key); // si hay filas repetidas, la primera lleva lo esperado y las demás quedan en 0
         const nuevo = Math.round(((exp ? exp.cantidad : 0)) * 100) / 100;
         const actual = Math.round((f.cantidadComprometida || 0) * 100) / 100;
         if (Math.abs(nuevo - actual) > 1e-9) cambios.push({ _id: f._id, productoId: f.productoId, depositoId: f.depositoId || null, antes: actual, despues: nuevo });
@@ -459,7 +467,7 @@ router.post('/recalcular-comprometido', authAdmin, async (req, res) => {
       const nuevas = [...esperado.values()];
       if (aplicar) {
         for (const v of ventas) if (ventasVinculadas.has(String(v._id))) await db.collection('ventas').updateOne({ _id: v._id }, { $set: { items: v.items.map(it => { const n = Object.assign({}, it); delete n._vinculadoAhora; return n; }) } });
-        const sinMarca = ventas.filter(v => !v.stockComprometido).map(v => v._id);
+        const sinMarca = ventasTodas.filter(v => !v.stockComprometido && (esPropia(v) || conPendiente(v))).map(v => v._id); // quedan reservadas: si no, al hacer el remito se reservarían otra vez
         if (sinMarca.length) await db.collection('ventas').updateMany({ _id: { $in: sinMarca } }, { $set: { stockComprometido: true } });
         for (const v of ventas) if (v._reasignada) await db.collection('ventas').updateOne({ _id: v._id, depositoId: null }, { $set: { depositoId: v.depositoId } });
         for (const c of cambios) await db.collection('stock_actual').updateOne({ _id: c._id }, { $set: { cantidadComprometida: c.despues, actualizadoEn: new Date() } });
@@ -470,7 +478,7 @@ router.post('/recalcular-comprometido', authAdmin, async (req, res) => {
         ventaId: v._id, comprobante: v.numeroOriginal || ('Nº ' + v.numero), cliente: v.clienteNombre || '', estado: v.estado,
         items: (v.items || []).filter(it => !it.productoId).slice(0, 4).map(it => [it.sku || it.codigo || '', it.nombre || it.descripcion || it.producto || ''].filter(Boolean).join(' · ') || '(sin descripción)') }));
       const lista = vs => vs.slice(0, 60).map(v => ({ comprobante: v.numeroOriginal || ('Nº ' + v.numero), cliente: v.clienteNombre || '', productos: (v.items || []).filter(it => (it.cantidad || 0) - (it.cantidadEntregada || 0) - (it.cantidadAcreditada || 0) - (it.cantidadCerrada || 0) > 0).slice(0, 3).map(it => (it.sku || it.nombre || '') + (it.productoId ? '' : ' (sin vincular)')).join(' | ') }));
-      return { aplicado: aplicar, ventasPendientes: ventas.filter(conPendiente).length, ventasReservadas: lista(ventas.filter(v => !v.stockComprometido && conPendiente(v))), itemsVinculados: vinculados, sinVincular, ventasSinReserva, filasCorregidas: cambios.length + nuevas.length, unidadesQuitadas: Math.round(cambios.reduce((s, c) => s + Math.max(0, c.antes - c.despues), 0) * 100) / 100 };
+      return { aplicado: aplicar, ventasPendientes: ventasTodas.filter(conPendiente).length, ventasReservadas: lista(ventasTodas.filter(v => !v.stockComprometido && conPendiente(v))), itemsVinculados: vinculados, sinVincular, ventasSinReserva, filasCorregidas: cambios.length + nuevas.length, unidadesQuitadas: Math.round(cambios.reduce((s, c) => s + Math.max(0, c.antes - c.despues), 0) * 100) / 100 };
     });
     res.json(resultado);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }

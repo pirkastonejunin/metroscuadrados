@@ -520,17 +520,19 @@ async function recalcularGlobal(){
 }
 async function recalcularComprometido(productoId){
   const msg = document.getElementById('rcMsg');
+  msg.textContent = 'Revisando las ventas pendientes...';
   try{
     const h = Object.assign({'Content-Type':'application/json'}, headersAuth());
     let r = await fetch(BASE + '/recalcular-comprometido', {method:'POST', headers:h, body: JSON.stringify({})});
     let d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
     const sv = (d.sinVincular || []).map(v => escapeHtml(v.comprobante) + ' · ' + escapeHtml(v.cliente) + ' → ' + v.items.map(escapeHtml).join(' | ')).join('<br>');
     const avisoSv = sv ? '<div style="margin-top:8px;color:#b45309"><b>Ventas pendientes con productos sin vincular al catálogo</b> (no pueden comprometer stock):<br>' + sv + '</div>' : '';
-    if (!d.filasCorregidas) { msg.innerHTML = 'El comprometido ya coincide con las ventas.' + avisoSv; return; }
+    if (!d.filasCorregidas) { msg.innerHTML = '<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#ecfdf5;color:#065f46;font-weight:600">✓ El comprometido ya coincide con las ventas pendientes (' + (d.ventasPendientes || 0) + ' en total). No hubo nada para corregir.</div>' + avisoSv; return; }
     if (!confirm('Se corregirán ' + d.filasCorregidas + ' fila(s) de stock (todos los productos; lo comprometido sin depósito pasa a Junín).' + (d.ventasSinReserva ? ' Hay ' + d.ventasSinReserva + ' venta(s) pendiente(s) que no estaban reservadas y se van a reservar.' : '') + ' ¿Continuar?')) return;
     r = await fetch(BASE + '/recalcular-comprometido', {method:'POST', headers:h, body: JSON.stringify({aplicar:true})});
     d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
     cerrarModal(); cargarStockActual();
+    alert('Listo: ' + d.filasCorregidas + ' fila(s) de stock corregidas.' + (d.unidadesQuitadas ? ' Se quitaron ' + d.unidadesQuitadas + ' de comprometido que ninguna venta explicaba.' : ''));
     if (avisoSv) alert('Listo. Ojo: hay ventas pendientes con productos sin vincular al catálogo y no suman al comprometido. Volvé a tocar "Recalcular" para ver cuáles.');
   }catch(e){ msg.textContent = e.message; }
 }
