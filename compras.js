@@ -280,7 +280,8 @@ router.get('/productos', authAdmin, async (req, res) => {
       // ?insumos=1 (comprobante de compra): suma la materia prima de Producción para poder comprarla como ítem.
       if (req.query.insumos && !req.query.ids) {
         const palabras = String(req.query.q || '').trim().split(/\s+/).filter(Boolean).slice(0, 6);
-        const mi = Object.assign({ activo: { $ne: false }, unidad: { $ne: 'jornal' } }, filtroOrg(req));
+        // Insumos compartidos entre sucursales (10/12/2026, pedido de Mato): se busca en la base de todas.
+        const mi = { activo: { $ne: false }, unidad: { $ne: 'jornal' } };
         if (palabras.length) mi.$and = palabras.map(p => ({ nombre: new RegExp(escaparRegex(p), 'i') }));
         const ins = await db.collection('costos_insumos').find(mi).sort({ nombre: 1 }).limit(15).toArray();
         const comoItems = ins.map(i => ({ _id: i._id, esInsumo: true, sku: 'INSUMO', nombre: i.nombre, costo: i.costoActual || 0, moneda: 'ARS', unidad: i.unidad }));
@@ -507,8 +508,9 @@ async function normalizarItems(db, req, itemsRaw) {
     let sku = normalizarTexto(it.sku) || null;
     let precioBase = it.precioUnitario;
     if (insumoId) {
-      const insumo = await db.collection('costos_insumos').findOne(Object.assign({ _id: insumoId }, filtroOrg(req)));
-      if (!insumo) throw err(400, 'Uno de los insumos de la compra no existe (o no pertenece a esta organización)');
+      // Insumos compartidos entre sucursales: vale cualquier insumo de la base, sea de la sucursal que sea.
+      const insumo = await db.collection('costos_insumos').findOne({ _id: insumoId });
+      if (!insumo) throw err(400, 'Uno de los insumos de la compra ya no existe en la base de insumos');
       nombre = insumo.nombre; sku = null;
       if (precioBase === undefined || precioBase === null || precioBase === '') precioBase = insumo.costoActual;
     } else if (productoId) {
