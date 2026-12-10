@@ -364,9 +364,9 @@ async function resultadosOrg(db, orgId, d0, d1, tf, ovr) {
   if (sueldosGasto) {
     const links = [...new Set(prods.map(p => p.costoProductoId).filter(Boolean).map(String))];
     if (links.length) {
-      const recetas = await db.collection('costos_productos').find({ orgId, _id: { $in: links.map(toObjectId) } }).project({ receta: 1 }).toArray();
+      const recetas = await db.collection('costos_productos').find({ _id: { $in: links.map(toObjectId) } }).project({ receta: 1 }).toArray();
       const insIds = [...new Set(recetas.flatMap(r => (r.receta || []).map(f => String(f.insumoId))))];
-      const ins = insIds.length ? await db.collection('costos_insumos').find({ orgId, _id: { $in: insIds.map(toObjectId) } }).project({ unidad: 1, costoActual: 1 }).toArray() : [];
+      const ins = insIds.length ? await db.collection('costos_insumos').find({ _id: { $in: insIds.map(toObjectId) } }).project({ unidad: 1, costoActual: 1 }).toArray() : [];
       const im = new Map(ins.map(i => [String(i._id), i]));
       recetas.forEach(r => manoObraPorReceta.set(String(r._id), (r.receta || []).reduce((a, f) => { const i = im.get(String(f.insumoId)); return a + (i && i.unidad === 'jornal' ? Number(f.cantidad || 0) * Number(i.costoActual || 0) : 0); }, 0)));
     }

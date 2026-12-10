@@ -95,4 +95,57 @@ router.post('/desactivar', authUsuario, solo, async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+// Diagnóstico de conceptos compartidos (10/12/2026, pedido de Mato: "que todas las sucursales compartan las bases de conceptos de todo").
+// Solo lectura: cuántos registros de cada catálogo de conceptos hay por sucursal, qué nombres se repiten entre sucursales y cuántas
+// referencias tiene cada insumo/receta fuera de la sucursal de Producción (para planear la unificación sin perder nada).
+router.get('/diagnostico-conceptos', authUsuario, solo, async (req, res) => {
+  try {
+    const { asegurarOrgPorDefecto } = require('./usuarios');
+    const db = await getDb();
+    const orgProd = await asegurarOrgPorDefecto(db);
+    const orgs = await db.collection('organizaciones').find({}).project({ nombre: 1 }).toArray();
+    const nom = new Map(orgs.map(o => [String(o._id), o.nombre]));
+    const n = id => nom.get(String(id)) || String(id);
+    const cols = ['costos_insumos', 'costos_productos', 'costos_listas_precio', 'costos_produccion_diaria', 'costos_insumos_movimientos', 'gastos_conceptos', 'tarjetas_planes',
+      'obras_tipos_trabajo', 'tipos_obra', 'tipo_obra_items', 'tarifas_mano_obra', 'formas_pago', 'visitas_mapeo_tipo_obra', 'productos_catalogo', 'productos_listas_precio', 'productos_rubros_base', 'productos_subrubros_base', 'depositos'];
+    const cuentas = {};
+    for (const c of cols) {
+      try {
+        const rows = await db.collection(c).aggregate([{ $group: { _id: '$orgId', n: { $sum: 1 }, activos: { $sum: { $cond: [{ $or: [{ $eq: ['$activo', false] }, { $eq: ['$activa', false] }] }, 0, 1] } } } }]).toArray();
+        cuentas[c] = Object.fromEntries(rows.map(r => [r._id == null ? '(sin sucursal)' : n(r._id), { total: r.n, activos: r.activos }]));
+      } catch (e) { cuentas[c] = { error: e.message }; }
+    }
+    const fuera = { orgId: { $ne: orgProd } };
+    const insumos = await db.collection('costos_insumos').find(fuera).project({ nombre: 1, unidad: 1, orgId: 1, activo: 1, costoActual: 1, stockActual: 1 }).toArray();
+    const insProd = await db.collection('costos_insumos').find({ orgId: orgProd }).project({ nombre: 1, unidad: 1 }).toArray();
+    const porNombreProd = new Map(insProd.map(i => [norm(i.nombre), i]));
+    const detalleInsumos = [];
+    for (const i of insumos) {
+      const [recetas, movs, compras] = await Promise.all([
+        db.collection('costos_productos').countDocuments({ 'receta.insumoId': i._id }),
+        db.collection('costos_insumos_movimientos').countDocuments({ insumoId: i._id }),
+        db.collection('compras').countDocuments({ 'items.insumoId': i._id })
+      ]);
+      const par = porNombreProd.get(norm(i.nombre));
+      detalleInsumos.push({ nombre: i.nombre, unidad: i.unidad, sucursal: i.orgId == null ? '(sin sucursal)' : n(i.orgId), activo: i.activo !== false, costo: i.costoActual || 0, stock: i.stockActual || 0,
+        enProduccion: par ? { unidad: par.unidad } : null, refs: { recetas, movimientos: movs, compras } });
+    }
+    const recetas = await db.collection('costos_productos').find(fuera).project({ nombre: 1, sku: 1, orgId: 1, activo: 1 }).toArray();
+    const recProd = await db.collection('costos_productos').find({ orgId: orgProd }).project({ nombre: 1, sku: 1 }).toArray();
+    const claveRec = r => r.sku ? 'SKU:' + String(r.sku).trim().toUpperCase() : norm(r.nombre);
+    const recProdSet = new Set(recProd.map(claveRec));
+    const detalleRecetas = [];
+    for (const r of recetas) {
+      const [prods, prodDiaria] = await Promise.all([
+        db.collection('productos_catalogo').countDocuments({ costoProductoId: r._id }),
+        db.collection('costos_produccion_diaria').countDocuments({ 'items.productoId': r._id })
+      ]);
+      detalleRecetas.push({ nombre: r.nombre, sku: r.sku || null, sucursal: r.orgId == null ? '(sin sucursal)' : n(r.orgId), activo: r.activo !== false, repetidaEnProduccion: recProdSet.has(claveRec(r)), refs: { productos: prods, produccionDiaria: prodDiaria } });
+    }
+    const listas = (await db.collection('costos_listas_precio').find({}).project({ nombre: 1, orgId: 1, activa: 1, sincronizar: 1, porcentaje: 1 }).toArray())
+      .map(l => ({ nombre: l.nombre, sucursal: n(l.orgId), activa: l.activa !== false, sincronizar: l.sincronizar !== false, porcentaje: l.porcentaje }));
+    res.json({ sucursalProduccion: n(orgProd), catalogoCompartido: { activo: compartido.estado.activo, matriz: compartido.estado.matriz ? n(compartido.estado.matriz) : null },
+      cuentas, insumosFueraDeProduccion: detalleInsumos, recetasFueraDeProduccion: detalleRecetas, listasCostos: listas });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 module.exports = router;

@@ -63,7 +63,7 @@
 
 const express = require('express');
 const { MongoClient, ObjectId } = require('mongodb');
-const { authUsuario, requiereModulo, resolverOrg, filtroOrg, filtroOrgClientes, cargarProveedorParaOperar } = require('./usuarios');
+const { authUsuario, requiereModulo, resolverOrg, filtroOrg, filtroOrgClientes, cargarProveedorParaOperar, asegurarOrgPorDefecto } = require('./usuarios');
 const { exportarXlsx } = require('./importExport');
 // Impuestos (5/10/2026): percepciones, retenciones, crédito/débito y otros
 // — ver impuestos.js. Lectura de facturas con IA — ver facturaIA.js.
@@ -283,7 +283,13 @@ router.get('/productos', authAdmin, async (req, res) => {
         // Insumos compartidos entre sucursales (10/12/2026, pedido de Mato): se busca en la base de todas.
         const mi = { activo: { $ne: false }, unidad: { $ne: 'jornal' } };
         if (palabras.length) mi.$and = palabras.map(p => ({ nombre: new RegExp(escaparRegex(p), 'i') }));
-        const ins = await db.collection('costos_insumos').find(mi).sort({ nombre: 1 }).limit(15).toArray();
+        const orgProd = await asegurarOrgPorDefecto(db);
+        const insTodos = await db.collection('costos_insumos').find(mi).sort({ nombre: 1 }).limit(60).toArray();
+        // Si el mismo insumo quedó repetido en varias sucursales, se ofrece uno solo (el de Producción, que es el que usan las recetas).
+        insTodos.sort((a, b) => (String(b.orgId) === String(orgProd)) - (String(a.orgId) === String(orgProd)));
+        const vistos = new Set();
+        const ins = insTodos.filter(i => { const k = String(i.nombre || '').toLowerCase().trim(); if (vistos.has(k)) return false; vistos.add(k); return true; })
+          .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es')).slice(0, 15);
         const comoItems = ins.map(i => ({ _id: i._id, esInsumo: true, sku: 'INSUMO', nombre: i.nombre, costo: i.costoActual || 0, moneda: 'ARS', unidad: i.unidad }));
         return comoItems.concat(prods);
       }
