@@ -284,6 +284,7 @@ router.get('/productos', authAdmin, async (req, res) => {
         const mi = { activo: { $ne: false }, unidad: { $ne: 'jornal' } };
         if (palabras.length) mi.$and = palabras.map(p => ({ nombre: new RegExp(escaparRegex(p), 'i') }));
         const orgProd = await asegurarOrgPorDefecto(db);
+        try { await require('./costos').unificarInsumosEntreSucursales(db, orgProd); } catch (e) { console.error('unificarInsumosEntreSucursales:', e.message); }
         const insTodos = await db.collection('costos_insumos').find(mi).sort({ nombre: 1 }).limit(60).toArray();
         // Si el mismo insumo quedó repetido en varias sucursales, se ofrece uno solo (el de Producción, que es el que usan las recetas).
         insTodos.sort((a, b) => (String(b.orgId) === String(orgProd)) - (String(a.orgId) === String(orgProd)));

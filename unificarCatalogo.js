@@ -145,7 +145,7 @@ router.get('/diagnostico-conceptos', authUsuario, solo, async (req, res) => {
     const listas = (await db.collection('costos_listas_precio').find({}).project({ nombre: 1, orgId: 1, activa: 1, sincronizar: 1, porcentaje: 1 }).toArray())
       .map(l => ({ nombre: l.nombre, sucursal: n(l.orgId), activa: l.activa !== false, sincronizar: l.sincronizar !== false, porcentaje: l.porcentaje }));
     res.json({ sucursalProduccion: n(orgProd), catalogoCompartido: { activo: compartido.estado.activo, matriz: compartido.estado.matriz ? n(compartido.estado.matriz) : null },
-      cuentas, insumosFueraDeProduccion: detalleInsumos, recetasFueraDeProduccion: detalleRecetas, listasCostos: listas });
+      unificacionInsumos: ((await db.collection('config_general').findOne({ clave: 'unificacionInsumos' })) || {}).ultimo || null, cuentas, insumosFueraDeProduccion: detalleInsumos, recetasFueraDeProduccion: detalleRecetas, listasCostos: listas });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 module.exports = router;

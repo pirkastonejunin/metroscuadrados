@@ -338,6 +338,54 @@ async function reconciliarHuerfanosInsumos(db, orgId) {
 }
 
 // ---------------------------------------------------------------------
+// Insumos de una sola base para todas las sucursales (10/12/2026, pedido de Mato: "quiero que todas las sucursales compartan las
+// bases de conceptos de todo"). Producción ya trabaja siempre con la sucursal de la planta; los insumos que quedaron cargados en
+// otra sucursal (de antes de unificar Producción, o de compras hechas desde Pirka/Factory) se pasan a esa base:
+//  - si en Producción ya hay uno con el mismo nombre, las compras, movimientos y recetas que usaban el repetido pasan a apuntar al
+//    de Producción, se le suma el stock del repetido y el repetido queda inactivo con la marca unificadoEn (no se borra);
+//  - si no hay ninguno igual, el insumo (y sus movimientos) se mueve a la sucursal de Producción, guardando la de antes en orgIdAnterior.
+// Una vez por proceso; si falla, no bloquea nada (se reintenta en el próximo arranque).
+// ---------------------------------------------------------------------
+const claveInsumo = (n) => String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+let unificacionInsumosHecha = false;
+async function unificarInsumosEntreSucursales(db, orgProd) {
+  if (unificacionInsumosHecha || !orgProd) return null;
+  unificacionInsumosHecha = true;
+  try { return await unificarInsumosPaso(db, orgProd); } catch (e) { unificacionInsumosHecha = false; throw e; }
+}
+async function unificarInsumosPaso(db, orgProd) {
+  const col = db.collection('costos_insumos');
+  const sueltos = await col.find({ orgId: { $ne: orgProd }, unificadoEn: { $exists: false } }).sort({ createdAt: 1, _id: 1 }).toArray();
+  const resumen = { fecha: new Date(), unificados: [], movidos: [] };
+  if (!sueltos.length) return resumen;
+  const ahora = new Date();
+  for (const ins of sueltos) {
+    const k = claveInsumo(ins.nombre);
+    const enProd = k ? (await col.find({ orgId: orgProd, unificadoEn: { $exists: false } }).project({ nombre: 1, activo: 1, costoActual: 1 }).toArray()).find(x => claveInsumo(x.nombre) === k) : null;
+    if (enProd) {
+      const de = ins._id, a = enProd._id;
+      await db.collection('compras').updateMany({ 'items.insumoId': de }, { $set: { 'items.$[it].insumoId': a } }, { arrayFilters: [{ 'it.insumoId': de }] });
+      await db.collection('costos_productos').updateMany({ 'receta.insumoId': de }, { $set: { 'receta.$[f].insumoId': a } }, { arrayFilters: [{ 'f.insumoId': de }] });
+      await db.collection('costos_insumos_movimientos').updateMany({ insumoId: de }, { $set: { insumoId: a, orgId: orgProd, insumoIdAnterior: de } });
+      const set = { updatedAt: ahora };
+      if (ins.activo !== false && enProd.activo === false) set.activo = true;
+      if (!(Number(enProd.costoActual) > 0) && Number(ins.costoActual) > 0) set.costoActual = ins.costoActual;
+      const upd = { $set: set };
+      if (Number(ins.stockActual)) upd.$inc = { stockActual: Number(ins.stockActual) };
+      await col.updateOne({ _id: a }, upd);
+      await col.updateOne({ _id: de }, { $set: { activo: false, unificadoEn: a, stockActual: 0, stockUnificado: Number(ins.stockActual) || 0, updatedAt: ahora } });
+      resumen.unificados.push({ nombre: ins.nombre, de: String(de), en: String(a), orgIdAnterior: ins.orgId ? String(ins.orgId) : null });
+    } else {
+      await col.updateOne({ _id: ins._id }, { $set: { orgId: orgProd, orgIdAnterior: ins.orgId || null, updatedAt: ahora } });
+      await db.collection('costos_insumos_movimientos').updateMany({ insumoId: ins._id, orgId: { $ne: orgProd } }, [{ $set: { orgIdAnterior: '$orgId', orgId: orgProd } }]);
+      resumen.movidos.push({ nombre: ins.nombre, id: String(ins._id), orgIdAnterior: ins.orgId ? String(ins.orgId) : null });
+    }
+  }
+  await db.collection('config_general').updateOne({ clave: 'unificacionInsumos' }, { $set: { clave: 'unificacionInsumos', ultimo: resumen } }, { upsert: true });
+  return resumen;
+}
+
+// ---------------------------------------------------------------------
 // Insumos
 // ---------------------------------------------------------------------
 
@@ -349,6 +397,7 @@ router.get('/insumos', authAdmin, async (req, res) => {
       const db = await getDb();
       await backfillOrgId(db, 'costos_insumos');
       await reconciliarHuerfanosInsumos(db, req.orgId);
+      try { await unificarInsumosEntreSucursales(db, req.orgId); } catch (e) { console.error('unificarInsumosEntreSucursales:', e.message); }
       await seedInsumosPorDefecto(db, req.orgId);
       return db.collection('costos_insumos').find(match).sort({ nombre: 1 }).toArray();
     });
@@ -2330,3 +2379,4 @@ router.get('/listas-precio/:id/xlsx', authAdmin, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.unificarInsumosEntreSucursales = unificarInsumosEntreSucursales;
