@@ -396,6 +396,7 @@ function montoDep(m){
   return mons.map(k => (k === 'ARS' ? '$ ' : k + ' ') + Math.round(m[k]).toLocaleString('es-AR')).join(' + ');
 }
 const fmtN = n => Math.round(n).toLocaleString('es-AR');
+const fmtQ = n => (n == null || n === '') ? '' : (Math.round(Number(n) * 100) / 100).toLocaleString('es-AR', {maximumFractionDigits: 2}); // cantidades con hasta 2 decimales (10/12/2026: se veía 22.4399999…)
 let RESUMEN_DEP = null, RESUMEN_DEP_T = 0, RESUMEN_DEP_K = '', RESUMEN_TIMER = null;
 function cargarResumenDepositos(){ clearTimeout(RESUMEN_TIMER); RESUMEN_TIMER = setTimeout(pintarResumenDepositos, 250); }
 async function pintarResumenDepositos(){
@@ -486,12 +487,12 @@ function renderStockActual(limite){
       <td><strong>${escapeHtml(f.sku)}</strong></td>
       <td>${escapeHtml(f.nombre)}</td>
       <td class="muted">${escapeHtml(f.deposito)}</td>
-      <td>${f.cantidad} <span class="muted">${escapeHtml(f.unidad||'')}</span></td>
+      <td>${fmtQ(f.cantidad)} <span class="muted">${escapeHtml(f.unidad||'')}</span></td>
       <td>${f.cantidadComprometida
-          ? `<a href="#" class="link-comprometido" onclick="event.preventDefault(); verComprometido('${f.productoId}','${f.depositoId}')">${f.cantidadComprometida}</a>`
+          ? `<a href="#" class="link-comprometido" onclick="event.preventDefault(); verComprometido('${f.productoId}','${f.depositoId}')">${fmtQ(f.cantidadComprometida)}</a>`
           : '<span class="muted">—</span>'}</td>
-      <td><strong class="${f.disponible < 0 ? 'disponible-negativo' : ''}">${f.disponible}</strong> <span class="muted">${escapeHtml(f.unidad||'')}</span></td>
-      <td class="muted">${f.cantidadMinima!=null ? f.cantidadMinima : '—'}</td>
+      <td><strong class="${f.disponible < 0 ? 'disponible-negativo' : ''}">${fmtQ(f.disponible)}</strong> <span class="muted">${escapeHtml(f.unidad||'')}</span></td>
+      <td class="muted">${f.cantidadMinima!=null ? fmtQ(f.cantidadMinima) : '—'}</td>
       <td>${f.cantidadMinima!=null ? `<span class="pill ${f.bajoMinimo?'bajo':'ok'}">${f.bajoMinimo?'Bajo mínimo':'OK'}</span>` : '<span class="muted">—</span>'}</td>
     </tr>
   `).join('') + (filas.length > limite
@@ -565,7 +566,7 @@ async function verComprometido(productoId, depositoId){
             <td>${v.clienteId ? `<a href="/admin-clientes.html?id=${v.clienteId}" target="_blank" style="color:var(--accent);text-decoration:underline" title="Abrir el cliente">${escapeHtml(v.clienteNombre)}</a>` : escapeHtml(v.clienteNombre)}</td>
             <td class="muted">${escapeHtml(v.sucursal || '')}${v.propia ? '' : ' <span style="color:var(--warn,#b45309);font-weight:700">· otra sucursal</span>'}</td>
             <td class="muted">${fechaCorta(v.fecha)}</td>
-            <td>${v.cantidad}</td>
+            <td>${fmtQ(v.cantidad)}</td>
           </tr>
         `).join('')}</tbody>
       </table>${btnRecalc}

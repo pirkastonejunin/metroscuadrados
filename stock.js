@@ -406,7 +406,7 @@ router.post('/recalcular-comprometido', authAdmin, async (req, res) => {
       // Incluye todas las ventas pendientes de entrega, tengan o no la marca de "reservada" y sean cargadas acá o importadas de Dux.
     const filtroV = Object.assign({ estado: { $in: ['pendiente', 'parcialmente_entregada'] }, canceladaPorNota: { $ne: true }, tipoComprobante: { $nin: ['nota_credito', 'nota_debito'] } }, fOrg);
       if (productoId) filtroV['items.productoId'] = productoId;
-      // El depósito es compartido entre sucursales y en Stock cada fila suma lo comprometido por TODAS (ver sumarComprometidoDeOtras), así
+      // El depósito es compartido entre sucursales y en Stock cada fila suma lo comprometido por TODAS (ver aplicarComprometidoVivo), así
       // que el recálculo compara contra las ventas y filas de todas las sucursales (9/12/2026, pedido de Mato: LAJA mostraba 74,2 con ventas
       // por 37,1 y "Recalcular" no lo corregía porque el sobrante estaba en una fila de otra sucursal o sin sucursal). Vincular productos,
       // reasignar depósitos y marcar reservas sigue siendo solo para las ventas de la sucursal actual.
@@ -536,8 +536,8 @@ router.get('/resumen-depositos', authAdmin, async (req, res) => {
         db.collection('stock_actual').find(filtroOrg(req)).toArray(),
         db.collection('depositos').find(Object.assign({ activo: { $ne: false } }, filtroOrg(req))).toArray()
       ]);
-      await sumarComprometidoDeOtras(db, req, todasBrutas);
-      const todas = todasBrutas.filter(permitido);
+      const conFila = new Set(todasBrutas.map(e => String(e.productoId)));
+      const todas = (await aplicarComprometidoVivo(db, req, todasBrutas, p => !req.orgId || conFila.has(String(p)))).filter(permitido);
       const existencias = todas.filter(e => e.depositoId != null);
       const ids = Array.from(new Set(existencias.map(e => String(e.productoId)))).map(toObjectId).filter(Boolean);
       const prods = ids.length ? await db.collection('productos_catalogo').find({ _id: { $in: ids } }).project({ costo: 1, moneda: 1 }).toArray() : [];
@@ -574,19 +574,52 @@ router.get('/resumen-depositos', authAdmin, async (req, res) => {
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
-// Lo comprometido por las OTRAS sucursales (24/11/2026, pedido de Mato): el depósito es compartido, así que lo que reservó una venta de otra
-// sucursal también le resta al disponible. La reserva queda en el registro de stock de la sucursal que vendió; acá se le suma a cada fila de la
-// sucursal que se está mirando (mismo producto y mismo depósito). Con "Todas" no hace falta: ya vienen los registros de todas.
-async function sumarComprometidoDeOtras(db, req, docs) {
-  if (!req.orgId || !docs.length) return docs;
-  const ids = [...new Set(docs.map(e => String(e.productoId)))].map(toObjectId).filter(Boolean);
-  if (!ids.length) return docs;
-  const otras = await db.collection('stock_actual').find({ orgId: { $ne: req.orgId }, productoId: { $in: ids }, cantidadComprometida: { $gt: 0 } }).project({ productoId: 1, depositoId: 1, cantidadComprometida: 1 }).toArray();
-  if (!otras.length) return docs;
-  const suma = new Map();
-  otras.forEach(o => { const k = String(o.productoId) + '|' + String(o.depositoId || ''); suma.set(k, (suma.get(k) || 0) + (Number(o.cantidadComprometida) || 0)); });
-  docs.forEach(e => { const x = suma.get(String(e.productoId) + '|' + String(e.depositoId || '')); if (x) e.cantidadComprometida = (Number(e.cantidadComprometida) || 0) + x; });
-  return docs;
+// Comprometido calculado EN VIVO desde las ventas pendientes (10/12/2026, pedido de Mato: PRISMA mostraba 25,41 y el detalle sumaba 33,66).
+// Antes la pantalla mostraba un acumulado guardado en stock_actual que se desfasaba (reservas que se perdían o se duplicaban entre
+// sucursales). Ahora el número sale del mismo cálculo que el detalle: lo pendiente de entrega de las ventas no anuladas de TODAS las
+// sucursales (el depósito es compartido); las ventas sin depósito cuentan contra el depósito Junín de su sucursal.
+const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+async function comprometidoVivo(db) {
+  const ventas = await db.collection('ventas').find({
+    estado: { $in: ['pendiente', 'parcialmente_entregada'] }, canceladaPorNota: { $ne: true }, tipoComprobante: { $nin: ['nota_credito', 'nota_debito'] }, 'items.productoId': { $exists: true, $ne: null }
+  }).project({ items: 1, depositoId: 1, orgId: 1 }).toArray();
+  const juninPorOrg = new Map();
+  const mapa = new Map();
+  for (const v of ventas) {
+    let dep = v.depositoId || null;
+    if (!dep) {
+      const k0 = String(v.orgId);
+      if (!juninPorOrg.has(k0)) {
+        const d = v.orgId ? await db.collection('depositos').findOne({ orgId: v.orgId, activo: { $ne: false }, nombre: /jun[ií]n/i }) : null;
+        juninPorOrg.set(k0, d ? d._id : null);
+      }
+      dep = juninPorOrg.get(k0);
+    }
+    for (const it of (v.items || [])) {
+      if (!it.productoId) continue;
+      const pend = Math.max(0, (it.cantidad || 0) - (it.cantidadEntregada || 0) - (it.cantidadAcreditada || 0) - (it.cantidadCerrada || 0));
+      if (pend <= 0) continue;
+      const k = String(it.productoId) + '|' + (dep ? String(dep) : 'null');
+      const e = mapa.get(k) || { productoId: it.productoId, depositoId: dep || null, cantidad: 0 };
+      e.cantidad += pend; mapa.set(k, e);
+    }
+  }
+  return mapa;
+}
+// Une las filas repetidas del mismo producto y depósito (en "Todas" vienen una por sucursal) y les pone el comprometido en vivo.
+// Con `incluir(productoId, depositoId)` agrega filas para lo comprometido que todavía no tiene registro de stock.
+async function aplicarComprometidoVivo(db, req, docs, incluir) {
+  const mapa = await comprometidoVivo(db);
+  const porClave = new Map();
+  for (const e of docs) {
+    const k = String(e.productoId) + '|' + (e.depositoId ? String(e.depositoId) : 'null');
+    const ya = porClave.get(k);
+    if (ya) { ya.cantidad = r2((Number(ya.cantidad) || 0) + (Number(e.cantidad) || 0)); continue; }
+    porClave.set(k, Object.assign({}, e, { cantidad: r2(e.cantidad) }));
+  }
+  for (const [k, e] of porClave) e.cantidadComprometida = r2(mapa.has(k) ? mapa.get(k).cantidad : 0);
+  if (incluir) for (const [k, m] of mapa) if (!porClave.has(k) && incluir(m.productoId, m.depositoId)) porClave.set(k, { productoId: m.productoId, depositoId: m.depositoId, orgId: req.orgId || null, cantidad: 0, cantidadComprometida: r2(m.cantidad) });
+  return [...porClave.values()];
 }
 
 router.get('/actual', authAdmin, async (req, res) => {
@@ -607,11 +640,11 @@ router.get('/actual', authAdmin, async (req, res) => {
       // (3/10/2026, "inventario tarda") antes se bajaba TODO el catálogo
       // (25.000+ productos) en cada carga. Ahora solo se piden los productos
       // que tienen existencias, y rubro/marca/búsqueda se filtran en Mongo.
-      const [existencias, depositos] = await Promise.all([
+      const [brutas, depositos] = await Promise.all([
         db.collection('stock_actual').find(match).toArray(),
         db.collection('depositos').find(filtroOrg(req)).toArray()
       ]);
-      await sumarComprometidoDeOtras(db, req, existencias);
+      const existencias = await aplicarComprometidoVivo(db, req, brutas, (p, d) => (!match.productoId || String(p) === String(match.productoId)) && (!match.depositoId || String(d) === String(match.depositoId)));
       const idsProd = Array.from(new Set(existencias.map(e => String(e.productoId)))).map(toObjectId).filter(Boolean);
       const matchProd = Object.assign({ activo: { $ne: false }, _id: { $in: idsProd } }, filtroOrg(req));
       if (req.query.rubro) matchProd.rubro = req.query.rubro;
@@ -657,7 +690,7 @@ router.get('/actual', authAdmin, async (req, res) => {
           // sin asignar todavía).
           const sinDeposito = e.depositoId == null;
           const comprometida = e.cantidadComprometida || 0;
-          const disponible = e.cantidad - comprometida;
+          const disponible = r2(e.cantidad - comprometida);
           return {
             productoId: e.productoId,
             depositoId: e.depositoId,
@@ -696,12 +729,13 @@ router.get('/actual/export', authAdmin, async (req, res) => {
     }
     const filas = await conReintento(async () => {
       const db = await getDb();
-      const [existencias, productos, depositos] = await Promise.all([
+      const [brutas, productos, depositos] = await Promise.all([
         db.collection('stock_actual').find(match).toArray(),
         db.collection('productos_catalogo').find(Object.assign({ activo: { $ne: false } }, filtroOrg(req)))
           .project({ sku: 1, nombre: 1, unidad: 1, cantidadMinima: 1, stockIdeal: 1 }).toArray(),
         db.collection('depositos').find(filtroOrg(req)).toArray()
       ]);
+      const existencias = await aplicarComprometidoVivo(db, req, brutas, (p, d) => !match.depositoId || String(d) === String(match.depositoId));
       const productosPorId = new Map(productos.map(p => [String(p._id), p]));
       const depositosPorId = new Map(depositos.map(d => [String(d._id), d]));
       return existencias
@@ -712,7 +746,7 @@ router.get('/actual/export', authAdmin, async (req, res) => {
           const comprometida = e.cantidadComprometida || 0;
           return {
             sku: p.sku, nombre: p.nombre, deposito: d ? d.nombre : '(depósito eliminado)',
-            cantidad: e.cantidad, cantidadComprometida: comprometida, disponible: e.cantidad - comprometida,
+            cantidad: e.cantidad, cantidadComprometida: comprometida, disponible: r2(e.cantidad - comprometida),
             unidad: p.unidad,
             cantidadMinima: p.cantidadMinima != null ? p.cantidadMinima : null,
             stockIdeal: p.stockIdeal != null ? p.stockIdeal : null

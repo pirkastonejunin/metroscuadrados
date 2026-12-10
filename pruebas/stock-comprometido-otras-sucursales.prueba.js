@@ -10,6 +10,8 @@ async function caso(n, f) { try { await f(); ok++; console.log('  ✔', n); } ca
   await db.collection('productos_catalogo').insertOne({ _id: pid, sku: 'LB', nombre: 'Liston beige', tipoProducto: 'reventa', costo: 1, precio: 2, activo: true, orgId: A });
   await db.collection('stock_actual').insertOne({ productoId: pid, depositoId: dep, orgId: A, cantidad: 20, cantidadComprometida: 10 });
   await db.collection('stock_actual').insertOne({ productoId: pid, depositoId: dep, orgId: B, cantidad: 0, cantidadComprometida: 10 });
+  // (10/12/2026) el comprometido se calcula en vivo desde las ventas pendientes: una de cada sucursal contra el mismo depósito
+  for (const o of [A, B]) await db.collection('ventas').insertOne({ orgId: o, numero: 1, tipoComprobante: 'comprobante_x', estado: 'pendiente', stockComprometido: true, depositoId: dep, clienteNombre: 'C', total: 1, fecha: new Date(), items: [{ productoId: pid, nombre: 'LB', cantidad: 10, cantidadEntregada: 0 }] });
   const fila = (d) => (d.items || d.stock || d.filas || d).find(x => String(x.productoId) === String(pid) && String(x.depositoId) === String(dep));
   await caso('/actual suma lo comprometido por otra sucursal', async () => {
     const r = await api('GET', '/api/stock/actual', null, String(A));
