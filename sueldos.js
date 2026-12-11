@@ -195,7 +195,7 @@ router.get('/cuentas', authSueldosLectura, async (req, res) => {
     const out = await conReintento(async () => {
       const db = await getDb();
       const [cajas, bancos] = await Promise.all([db.collection('tesoreria_cajas').find({}).sort({ nombre: 1 }).toArray(), db.collection('tesoreria_bancos').find({}).sort({ nombre: 1 }).toArray()]);
-      const ok = c => (c.moneda || 'ARS') === 'ARS' && tesoreria.cuentaHabilitada(c, req);
+      const ok = c => (c.moneda || 'ARS') === 'ARS' && cuentaHabilitadaParaSueldos(c, req);
       return {
         cajas: cajas.filter(ok).map(c => ({ _id: String(c._id), nombre: c.nombre })),
         bancos: bancos.filter(ok).map(c => ({ _id: String(c._id), nombre: c.nombre }))
@@ -205,13 +205,24 @@ router.get('/cuentas', authSueldosLectura, async (req, res) => {
   } catch (e) { responder(res, e); }
 });
 
+// Caja/banco usable para pagar sueldos: la que el usuario tiene habilitada en la sucursal que mira, en la del empleado o en cualquiera de las suyas.
+function cuentaHabilitadaParaSueldos(cuenta, req) {
+  if (tesoreria.cuentaHabilitada(cuenta, req)) return true;
+  if (req.orgVista && tesoreria.cuentaHabilitada(cuenta, Object.assign({}, req, { orgId: req.orgVista }))) return true;
+  const u = req.usuario || {};
+  if (u.rol && u.rol.protegido) return tesoreria.cuentaHabilitada(cuenta, Object.assign({}, req, { orgId: null }));
+  return (u.orgIds || []).some(o => tesoreria.cuentaHabilitada(cuenta, Object.assign({}, req, { orgId: o })));
+}
 async function egresoDeCuenta(db, req, { cuentaTipo, cuentaId, monto: m, motivo, observaciones, origen, fecha, tipo }) {
   const id = toObjectId(cuentaId);
   if (!['caja', 'banco'].includes(cuentaTipo) || !id) throw err(400, 'Elegí la caja o el banco de donde sale el pago.');
   const cuenta = await db.collection(cuentaTipo === 'caja' ? 'tesoreria_cajas' : 'tesoreria_bancos').findOne({ _id: id });
   if (!cuenta) throw err(404, 'No se encontró la caja o el banco elegido.');
   if ((cuenta.moneda || 'ARS') !== 'ARS') throw err(400, 'Los sueldos se pagan desde una caja o banco en pesos.');
-  return tesoreria.aplicarMovimientoCuenta(db, req, { cuentaTipo, cuentaId: id, tipo: tipo || 'egreso', monto: m, moneda: 'ARS', motivo, observaciones, origen, fecha });
+  // 11/12/2026 (pedido de Mato): el sueldo se registra en la sucursal del empleado, pero se puede pagar desde cualquier caja o banco
+  // que el usuario tenga habilitado en alguna de sus sucursales (p. ej. un empleado de Pirka pagado desde la caja de Piedra Negra).
+  if (!cuentaHabilitadaParaSueldos(cuenta, req)) throw err(403, `No tenés habilitada esta ${cuentaTipo === 'caja' ? 'caja' : 'cuenta bancaria'} en ninguna de tus sucursales.`);
+  return tesoreria.aplicarMovimientoCuenta(db, req, { cuentaTipo, cuentaId: id, tipo: tipo || 'egreso', monto: m, moneda: 'ARS', motivo, observaciones, origen, fecha, omitirPermiso: true });
 }
 
 // Usuarios del sistema (para vincular a la persona que carga visitas y ventas).

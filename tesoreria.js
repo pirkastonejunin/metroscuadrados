@@ -255,7 +255,9 @@ async function revertirEgresoPago(db, req, { movimientoId, cuentaTipo, cuentaId,
   if (mov && mov.anulado) throw err(400, 'El movimiento de caja de este pago ya estaba anulado.');
   const reversa = await aplicarMovimientoCuenta(db, Object.assign({}, req, { orgId: (mov && mov.orgId) || req.orgId }), {
     cuentaTipo, cuentaId, tipo: 'ingreso', monto, moneda: mov ? mov.moneda : undefined,
-    motivo: 'Anulación — ' + ((mov && mov.motivo) || motivo || 'pago'), observaciones: motivoAnulacion || '', origen: 'anulacion_pago', fecha: new Date()
+    motivo: 'Anulación — ' + ((mov && mov.motivo) || motivo || 'pago'), observaciones: motivoAnulacion || '', origen: 'anulacion_pago', fecha: new Date(),
+    // Revertir un movimiento que ya se hizo no pide de nuevo el permiso de la caja (p. ej. un sueldo pagado desde la caja de otra sucursal).
+    omitirPermiso: !!mov
   });
   if (mov) {
     await db.collection('tesoreria_movimientos').updateOne({ _id: reversa._id }, { $set: { reversaDe: mov._id } });
