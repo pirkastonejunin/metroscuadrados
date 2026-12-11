@@ -139,6 +139,9 @@
   details.cd-mas{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 16px;margin-bottom:10px;}
   details.cd-mas summary{cursor:pointer;font-weight:700;}
   details.cd-mas[open] summary{margin-bottom:10px;}
+  .cd-otros .grupo{margin-top:10px;}
+  .cd-otros .grupo h4{margin:0 0 2px;font-size:13px;display:flex;justify-content:space-between;color:var(--info);}
+  .cd-otros .cd-mov .m{color:var(--info);}
   @media (max-width:760px){.cd-dos,.cd-cierre{grid-template-columns:1fr;}.cd-cuenta{grid-template-columns:1fr;}.cd-cuenta .op{display:none;}}
 </style>
 </head>
@@ -1155,6 +1158,7 @@ async function cargarResumenDia(dia){
   const d = await r.json();
   if (document.getElementById('cdDia').value !== dia) return; // cambió el día mientras cargaba
   resumenDiaActual = d;
+  renderOtrosCobrosDia(d);
   const f = (g) => g.cantidad ? montosPorMoneda(g.total) : '—';
   const n = (g) => g.cantidad + (g.cantidad === 1 ? ' movimiento' : ' movimientos');
   const ch = d.cheques;
@@ -1244,6 +1248,7 @@ function renderCajaDiaria(){
         ${listaMovCaja(salidas, m, 'Todavía no salió nada en este día.')}
       </div>
     </div>
+    ${esCaja ? '<div id="cdOtrosCobros"></div>' : ''}
     <div class="card">
       ${cierre ? `
         <h3 style="margin-top:0">Caja cerrada</h3>
@@ -1300,6 +1305,38 @@ function renderCajaDiaria(){
       </select>
     </details>` : ''}
   `;
+}
+// Cobros del día que NO son efectivo (11/12/2026, pedido de Matias: "también me
+// debería informar los cobros de tarjetas y bancos aunque no muevan efectivo,
+// para corroborar los cobros de los clientes"). Salen del resumen de toda la
+// Tesorería: cobros de venta / a cuenta que entraron a un banco (tarjeta o
+// transferencia) y cheques de terceros recibidos. No suman al efectivo.
+function renderOtrosCobrosDia(d){
+  const cont = document.getElementById('cdOtrosCobros');
+  if (!cont) return;
+  const ORIG = { venta:'Cobro de venta', cobro_cuenta:'Cobro a cuenta' };
+  const cobros = (d.detalle || []).filter(x => x.tipo === 'ingreso' && x.cuentaTipo === 'banco' && (x.origen === 'venta' || x.origen === 'cobro_cuenta'));
+  const grupos = [
+    { titulo: '💳 Con tarjeta', items: cobros.filter(x => x.forma === 'tarjeta') },
+    { titulo: '🏦 Transferencia / depósito en banco', items: cobros.filter(x => x.forma !== 'tarjeta') }
+  ];
+  const cheques = (d.cheques && d.cheques.recibidos) || [];
+  const total = {};
+  cobros.forEach(x => { total[x.moneda] = (total[x.moneda] || 0) + x.monto; });
+  cheques.forEach(c => { total[c.moneda] = (total[c.moneda] || 0) + c.monto; });
+  const cant = cobros.length + cheques.length;
+  const suma = (l) => { const t = {}; l.forEach(x => { t[x.moneda] = (t[x.moneda] || 0) + x.monto; }); return montosPorMoneda(t); };
+  const filaMov = (x) => {
+    const det = [x.motivo, x.observaciones].filter(Boolean).map(escapeHtml).join(' — ');
+    return `<div class="cd-mov"><span class="h">${horaMovCaja(x.fecha)}</span><span class="d">${ORIG[x.origen] || 'Cobro'}<small>${det}${det ? ' · ' : ''}${escapeHtml(x.cuenta||'')}</small></span><span class="m">${moneyMoneda(x.monto, x.moneda)}</span></div>`;
+  };
+  cont.innerHTML = `<div class="card cd-otros">
+    <h3 style="margin:0;display:flex;justify-content:space-between;gap:8px;font-size:15px">Otros cobros del día (no son efectivo) <span style="color:var(--info)">${cant ? montosPorMoneda(total) : ''}</span></h3>
+    <p class="muted" style="margin:4px 0 0">Para controlar lo que pagaron los clientes con tarjeta, transferencia o cheque. <strong>No suman</strong> en «Tiene que haber».</p>
+    ${cant ? grupos.filter(g => g.items.length).map(g => `<div class="grupo"><h4><span>${g.titulo} (${g.items.length})</span><span>${suma(g.items)}</span></h4>${g.items.map(filaMov).join('')}</div>`).join('') +
+      (cheques.length ? `<div class="grupo"><h4><span>🧾 Cheques recibidos (${cheques.length})</span><span>${suma(cheques)}</span></h4>${cheques.map(c => `<div class="cd-mov"><span class="h">—</span><span class="d">Cheque Nº ${escapeHtml(c.numero||'')}<small>${escapeHtml(c.contraparte||'')}${c.banco ? ' · ' + escapeHtml(c.banco) : ''} · vence ${fechaCorta(c.fechaVencimiento)}</small></span><span class="m">${moneyMoneda(c.monto, c.moneda)}</span></div>`).join('')}</div>` : '')
+      : '<p class="muted">No hubo cobros con tarjeta, transferencia ni cheque en este día.</p>'}
+  </div>`;
 }
 function semaforoCajaHtml(dif, m){
   dif = Math.round(Number(dif || 0) * 100) / 100;
