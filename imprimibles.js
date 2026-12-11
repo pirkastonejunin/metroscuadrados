@@ -291,6 +291,8 @@ function paginaImprimible({ titulo, org, bodyHtml, headerHtml, telefono }) {
   .rm-totales .rm-total { background: #c0562b; color: #fff; font-weight: bold; font-size: 16px; border-bottom: none; }
   .rm-totales, .rm-totales .rm-total { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .rm-nota { margin-top: 14px; font-size: 11.5px; color: #666; }
+  .rm-items td.rm-foto { width: 64px; padding: 4px 6px; }
+  .rm-items td.rm-foto img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; display: block; background: #fff; }
   .rm-items, .rm-card { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .rm-head, .rm-doc .rm-tit, .rm-items th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   @media (max-width: 600px) { .rm-tarjetas { grid-template-columns: 1fr; } .rm-head { flex-direction: column; align-items: flex-start; } .rm-doc { text-align: left; } }

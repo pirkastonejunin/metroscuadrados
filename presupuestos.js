@@ -871,6 +871,58 @@ router.get('/cotizador/:id', authAdmin, async (req, res) => {
 // comprobante de venta, sin letra fiscal ni numeración AFIP (esto nunca
 // es un comprobante fiscal).
 // -----------------------------------------------------------------------
+// Fotos de los productos en el presupuesto impreso (11/12/2026, pedido de Matias). Las fotos viven en Tiendanube (no en la base):
+// se busca cada SKU en la tienda (skuTiendanube si está vinculado) y se usa la primera foto, en tamaño chico y embebida como
+// data: URL para que salga también en el PDF de "Compartir"/"WhatsApp" (html2canvas no dibuja imágenes de otro dominio sin CORS).
+// Caché en memoria 6 h por SKU (también los "sin foto"), y como mucho 5 s de espera en total: si Tiendanube tarda, sale sin fotos.
+const cacheFotosTn = new Map();
+const HORAS_CACHE_FOTO = 6;
+function variantesChicasTn(src) {
+  const out = [];
+  const m = String(src).match(/^(.*)-(\d+)-(\d+)(\.\w+)(\?.*)?$/);
+  if (m) out.push(m[1] + '-240-0' + m[4]);
+  out.push(String(src));
+  return out;
+}
+async function bajarComoDataUrl(url) {
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 3500);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal });
+    if (!r.ok) return null;
+    const tipo = (r.headers.get('content-type') || '').split(';')[0];
+    if (!/^image\//.test(tipo)) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 400 * 1024) return null;
+    return 'data:' + tipo + ';base64,' + buf.toString('base64');
+  } catch (e) { return null; } finally { clearTimeout(t); }
+}
+async function fotoDeSku(sku) {
+  const k = String(sku).toLowerCase();
+  const c = cacheFotosTn.get(k);
+  if (c && Date.now() - c.t < HORAS_CACHE_FOTO * 3600e3) return c.foto;
+  let foto = null;
+  try {
+    const info = await require('./cotizador').buscarProductoTiendanubePorSku(sku);
+    const src = info && info.imagenes && info.imagenes[0];
+    if (src) {
+      for (const u of variantesChicasTn(src)) { foto = await bajarComoDataUrl(u); if (foto) break; }
+      if (!foto) foto = src; // sin poder bajarla: al menos el link (se ve al imprimir)
+    }
+  } catch (e) { foto = null; }
+  cacheFotosTn.set(k, { foto, t: Date.now() });
+  return foto;
+}
+async function agregarFotosTiendanube(productos) {
+  const lista = (productos || []).filter(p => p.skuTiendanube || p.sku);
+  if (!lista.length) return;
+  const trabajo = (async () => {
+    for (let i = 0; i < lista.length; i += 5) {
+      await Promise.all(lista.slice(i, i + 5).map(async p => { p.foto = await fotoDeSku(p.skuTiendanube || p.sku); }));
+    }
+  })();
+  await Promise.race([trabajo, new Promise(r => setTimeout(r, 5000))]);
+}
+
 router.get('/:id/imprimir', authAdmin, async (req, res) => {
   try {
     const id = toObjectId(req.params.id);
@@ -884,15 +936,17 @@ router.get('/:id/imprimir', authAdmin, async (req, res) => {
         presupuesto.clienteId ? db.collection('clientes').findOne({ _id: presupuesto.clienteId }) : null
       ]);
       const idsProd = (presupuesto.items || []).map(it => it.productoId).filter(Boolean);
-      const productos = idsProd.length ? await db.collection('productos_catalogo').find({ _id: { $in: idsProd } }, { projection: { unidad: 1, unidadesPorBulto: 1 } }).toArray() : [];
+      const productos = idsProd.length ? await db.collection('productos_catalogo').find({ _id: { $in: idsProd } }, { projection: { sku: 1, skuTiendanube: 1, unidad: 1, unidadesPorBulto: 1 } }).toArray() : [];
       return { presupuesto, org, cliente, productos };
     });
+    if (req.query.fotos !== '0') await agregarFotosTiendanube(productos);
     const { presupuesto, org, cliente, productos } = resultado;
     const numeroDigitos = String(presupuesto.numero).padStart(5, '0');
     const mon = n => moneyImp(n, presupuesto.moneda);
     const UNIDAD_IMP = { m2: 'm²', ml: 'ml', kg: 'kg', litro: 'l', unidad: 'u.', paquete: 'paq.', jornal: 'jornal' };
     const prodPorId = {}; (productos || []).forEach(pr => { prodPorId[String(pr._id)] = pr; });
     const hayBultos = (presupuesto.items || []).some(it => { const pr = it.productoId && prodPorId[String(it.productoId)]; return pr && pr.unidadesPorBulto > 0; });
+    const hayFotos = (productos || []).some(pr => pr.foto);
     const filas = (presupuesto.items || []).map(it => {
       const pr = it.productoId ? prodPorId[String(it.productoId)] : null;
       const unidad = pr && pr.unidad ? (UNIDAD_IMP[pr.unidad] || pr.unidad) : '';
@@ -900,6 +954,7 @@ router.get('/:id/imprimir', authAdmin, async (req, res) => {
       const subtotal = it.subtotal != null ? it.subtotal : (Number(it.cantidad) || 0) * (Number(it.precioUnitario) || 0);
       return `
       <tr>
+        ${hayFotos ? `<td class="rm-foto">${pr && pr.foto ? `<img src="${escHtml(pr.foto)}" alt="" crossorigin="anonymous">` : ''}</td>` : ''}
         <td>${escHtml(it.sku || '—')}</td>
         <td>${escHtml(it.nombre)}${pr && pr.unidadesPorBulto > 0 ? `<br><span class="muted" style="font-size:11px">Rinde ${numImp(pr.unidadesPorBulto)} ${escHtml(unidad)} por bulto</span>` : ''}</td>
         <td class="num">${numImp(it.cantidad)}${unidad ? ' ' + escHtml(unidad) : ''}</td>
@@ -942,8 +997,8 @@ router.get('/:id/imprimir', authAdmin, async (req, res) => {
         </div>
       </div>
       <table class="rm-items">
-        <thead><tr><th>Código</th><th>Producto</th><th class="num">Cantidad</th>${hayBultos ? '<th class="num">Bultos</th>' : ''}<th class="num">Precio unit.</th><th class="num">Subtotal</th></tr></thead>
-        <tbody>${filas || `<tr><td colspan="${hayBultos ? 6 : 5}" class="muted">Sin ítems</td></tr>`}</tbody>
+        <thead><tr>${hayFotos ? '<th></th>' : ''}<th>Código</th><th>Producto</th><th class="num">Cantidad</th>${hayBultos ? '<th class="num">Bultos</th>' : ''}<th class="num">Precio unit.</th><th class="num">Subtotal</th></tr></thead>
+        <tbody>${filas || `<tr><td colspan="${5 + (hayBultos ? 1 : 0) + (hayFotos ? 1 : 0)}" class="muted">Sin ítems</td></tr>`}</tbody>
       </table>
       <div class="rm-totales">
         ${descPorc || descMonto ? `<div><span>Subtotal</span><span>${mon(subtotalP)}</span></div>` : ''}
