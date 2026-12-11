@@ -309,6 +309,9 @@ router.get('/clientes', authAdmin, async (req, res) => {
 router.get('/productos', authAdmin, async (req, res) => {
   try {
     const match = Object.assign({ activo: { $ne: false } }, filtroOrg(req));
+    // Vista "todas" (sin orgId): con el catálogo compartido activo se busca en el de la matriz, igual que desde cualquier sucursal
+    // (si no, aparecían también copias viejas de otras sucursales, sin rendimiento ni precios por lista).
+    if (!match.orgId) { const c = require('./compartido').estado; if (c.activo && c.matriz) match.orgId = c.matriz; }
     // Búsqueda en el servidor (3/10/2026): ya no se baja el catálogo entero
     // (25.000+ productos). ?q= (todas las palabras en sku o nombre),
     // ?ids=a,b,c (productos puntuales) y ?limite=.

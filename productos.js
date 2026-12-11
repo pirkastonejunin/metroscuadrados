@@ -174,7 +174,14 @@ function requiereModuloAlguno(...claves) {
   };
 }
 // Las listas son de UNA sucursal: en la vista "todas" se usa la sucursal de operación de la barra de arriba.
-const usarSucursalOperar = (req, res, next) => { if (!req.orgId && req.orgOperar) req.orgId = req.orgOperar; next(); };
+// Con el catálogo compartido activo (las listas viven todas en la matriz), si no hay sucursal de operación elegida se usa la
+// matriz: antes la vista "todas" sin sucursal de operación devolvía 400 y el combo de lista de precio quedaba vacío
+// (Presupuestos, 11/12/2026, reporte de Matias).
+const usarSucursalOperar = (req, res, next) => {
+  if (!req.orgId && req.orgOperar) req.orgId = req.orgOperar;
+  if (!req.orgId) { const c = require('./compartido').estado; if (c.activo && c.matriz) req.orgId = c.matriz; }
+  next();
+};
 const authListasPrecio = [authUsuario, resolverOrg, usarSucursalOperar, requiereModuloAlguno('productos', 'ventas')];
 // Solo para EL LISTADO (nombre + id, nada sensible) — se suma 'clientes'
 // (3/10/2026, pedido de Mato: poder elegir una lista de precio por

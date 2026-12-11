@@ -249,6 +249,7 @@ function precioResueltoLista(producto, lista){
 function opcionesListaPrecio(sel){
   const activas = listasPrecioCache.filter(l => l.activa !== false);
   const def = sel || (activas.find(l => l.predeterminada) || {})._id;
+  if (!activas.length) return '<option value="">No se pudieron cargar las listas de precio</option>';
   return activas.map(l => `<option value="${l._id}" ${String(l._id)===String(def)?'selected':''}>${escapeHtml(l.nombre)}</option>`).join('');
 }
 function listaElegida(pre){ const s = document.getElementById(pre + 'ListaPrecio'); return s ? (listasPrecioCache.find(l => String(l._id) === s.value) || null) : null; }
