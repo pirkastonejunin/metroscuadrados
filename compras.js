@@ -1201,7 +1201,8 @@ async function convertirOrdenesEnCompra(req, ordenIds, body) {
       // Una o VARIAS órdenes del mismo proveedor se convierten en UNA sola compra (la factura del proveedor suele cubrir varias órdenes).
       const ordenes = [];
       for (const oid of ordenIds) {
-        const o = await db.collection('ordenes_compra').findOne(req.ordenesDeVariasSucursales ? { _id: oid } : Object.assign({ _id: oid }, filtroOrg(req)));
+        // Una factura puede venir de una orden hecha desde cualquier sucursal (11/12/2026, pedido de Mato): se busca la orden solo por id.
+        const o = await db.collection('ordenes_compra').findOne({ _id: oid });
         if (!o) throw err(404, 'Orden de compra no encontrada');
         if (o.estado === 'anulada') throw err(400, `La orden #${o.numero} está anulada, no se puede convertir`);
         if (o.estado === 'convertida') throw err(400, `La orden #${o.numero} ya se convirtió por completo en una compra`);
@@ -1462,7 +1463,8 @@ router.post('/', authAdmin, async (req, res) => {
       const idsAsoc = [...new Set((Array.isArray(body.ordenesCompraIds) ? body.ordenesCompraIds : []).map(String))].map(toObjectId);
       if (idsAsoc.some(x => !x)) throw err(400, 'Orden de compra inválida');
       for (const oid of idsAsoc) {
-        const o = await db.collection('ordenes_compra').findOne(req.ordenesDeVariasSucursales ? { _id: oid } : Object.assign({ _id: oid }, filtroOrg(req)));
+        // Una factura puede venir de una orden hecha desde cualquier sucursal (11/12/2026, pedido de Mato): se busca la orden solo por id.
+        const o = await db.collection('ordenes_compra').findOne({ _id: oid });
         if (!o) throw err(404, 'Orden de compra no encontrada');
         if (o.estado === 'anulada') throw err(400, `La orden #${o.numero} está anulada`);
         if (String(o.proveedorId) !== String(proveedorId)) throw err(400, `La orden #${o.numero} es de otro proveedor`);
