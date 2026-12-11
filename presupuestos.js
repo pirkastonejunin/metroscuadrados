@@ -939,7 +939,7 @@ router.get('/:id/imprimir', authAdmin, async (req, res) => {
       const productos = idsProd.length ? await db.collection('productos_catalogo').find({ _id: { $in: idsProd } }, { projection: { sku: 1, skuTiendanube: 1, unidad: 1, unidadesPorBulto: 1 } }).toArray() : [];
       return { presupuesto, org, cliente, productos };
     });
-    if (req.query.fotos !== '0') await agregarFotosTiendanube(productos);
+    if (req.query.fotos !== '0') await agregarFotosTiendanube(resultado.productos);
     const { presupuesto, org, cliente, productos } = resultado;
     const numeroDigitos = String(presupuesto.numero).padStart(5, '0');
     const mon = n => moneyImp(n, presupuesto.moneda);
