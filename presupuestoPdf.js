@@ -26,7 +26,11 @@ function generar(p, org, cliente) {
       y += alto; doc.moveTo(40, y - 2).lineTo(555, y - 2).strokeColor('#eee').stroke();
     }
     y += 8;
-    if (p.descuentoPorcentaje || p.descuentoMonto) { doc.font('Helvetica').text('Subtotal: ' + mon(p.subtotal), 360, y, { width: 190, align: 'right' }); y += 14; doc.text('Descuento: ' + (p.descuentoPorcentaje ? p.descuentoPorcentaje + '%' : mon(p.descuentoMonto)), 360, y, { width: 190, align: 'right' }); y += 14; }
+    if (p.descuentoPorcentaje || p.descuentoMonto) {
+      doc.font('Helvetica').text('Subtotal: ' + mon(p.subtotal), 330, y, { width: 220, align: 'right' }); y += 14;
+      if (p.descuentoPorcentaje) { doc.text('Descuento ' + Number(p.descuentoPorcentaje).toLocaleString('es-AR') + '%: -' + mon(Math.round(Number(p.subtotal || 0) * p.descuentoPorcentaje) / 100), 330, y, { width: 220, align: 'right' }); y += 14; }
+      if (p.descuentoMonto) { doc.text('Descuento: -' + mon(p.descuentoMonto), 330, y, { width: 220, align: 'right' }); y += 14; }
+    }
     doc.font('Helvetica-Bold').fontSize(13).text('TOTAL: ' + mon(p.total), 300, y, { width: 250, align: 'right' }); y += 26;
     doc.font('Helvetica').fontSize(8).fillColor('#555').text('Precios finales con IVA incluido. Presupuesto sujeto a disponibilidad de stock y variación de precios.', 40, y, { width: 515 }); y += 24;
     if (p.observaciones) { doc.fillColor('#000').fontSize(9).text('Observaciones: ' + p.observaciones, 40, y, { width: 515 }); }

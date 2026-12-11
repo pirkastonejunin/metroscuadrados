@@ -142,7 +142,7 @@ function encabezadoComprobante(org, { letra, numeroFmt, fecha, tituloGrande, cod
 // campo vacío se muestra igual (con el rótulo) para mantener el mismo
 // recuadro, como en el original.
 // Encabezado del Remito (24/11/2026): logo + nombre de la sucursal a la izquierda, "REMITO" + número + fecha a la derecha.
-function encabezadoRemito(org, { numeroFmt, fecha }) {
+function encabezadoRemito(org, { numeroFmt, fecha, titulo }) {
   org = org || {};
   const nombre = org.nombre || org.razonSocial || '';
   const sub = [];
@@ -158,7 +158,7 @@ function encabezadoRemito(org, { numeroFmt, fecha }) {
         </div>
       </div>
       <div class="rm-doc">
-        <div class="rm-tit">REMITO</div>
+        <div class="rm-tit">${escapeHtml(titulo || 'REMITO')}</div>
         <div class="rm-num">Nº ${escapeHtml(numeroFmt)}</div>
         <div class="rm-fecha">${escapeHtml(fecha)}</div>
       </div>
@@ -283,6 +283,14 @@ function paginaImprimible({ titulo, org, bodyHtml, headerHtml, telefono }) {
   .rm-firma .rm-linea { border-top: 1px solid #333; margin-bottom: 4px; }
   .rm-gracias { margin-top: 26px; text-align: center; font-size: 13px; color: #c0562b; font-weight: bold; }
   .rm-pie { text-align: center; font-size: 11px; color: #777; margin-top: 4px; }
+  /* Presupuesto con el mismo diseño que el Remito (11/12/2026, pedido de Matias) */
+  .rm-sub-tit { margin: 18px 0 6px 0; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #c0562b; font-weight: bold; }
+  .rm-totales { width: 320px; margin: 14px 0 0 auto; border: 1px solid #e0cfc6; border-radius: 8px; overflow: hidden; }
+  .rm-totales div { display: flex; justify-content: space-between; padding: 6px 14px; font-size: 13px; border-bottom: 1px solid #efe4de; }
+  .rm-totales .rm-desc { color: #c0562b; font-weight: bold; }
+  .rm-totales .rm-total { background: #c0562b; color: #fff; font-weight: bold; font-size: 16px; border-bottom: none; }
+  .rm-totales, .rm-totales .rm-total { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .rm-nota { margin-top: 14px; font-size: 11.5px; color: #666; }
   .rm-items, .rm-card { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .rm-head, .rm-doc .rm-tit, .rm-items th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   @media (max-width: 600px) { .rm-tarjetas { grid-template-columns: 1fr; } .rm-head { flex-direction: column; align-items: flex-start; } .rm-doc { text-align: left; } }

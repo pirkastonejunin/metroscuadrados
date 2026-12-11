@@ -69,8 +69,8 @@ const { MongoClient, ObjectId } = require('mongodb');
 const { authUsuario, requiereModulo, resolverOrg, filtroOrg, filtroOrgClientes, cargarClienteParaOperar } = require('./usuarios');
 const googleCalendar = require('./google-calendar');
 const {
-  paginaImprimible, encabezadoComprobante, recuadroClienteComprobante,
-  escapeHtml: escHtml, money: moneyImp, numero: numImp, fechaCorta,
+  paginaImprimible, encabezadoComprobante, encabezadoRemito, recuadroClienteComprobante,
+  escapeHtml: escHtml, money: moneyImp, numero: numImp, fechaCorta, fechaLarga,
   CATEGORIA_FISCAL_LABEL
 } = require('./imprimibles');
 
@@ -883,54 +883,84 @@ router.get('/:id/imprimir', authAdmin, async (req, res) => {
         db.collection('organizaciones').findOne({ _id: presupuesto.orgId }),
         presupuesto.clienteId ? db.collection('clientes').findOne({ _id: presupuesto.clienteId }) : null
       ]);
-      return { presupuesto, org, cliente };
+      const idsProd = (presupuesto.items || []).map(it => it.productoId).filter(Boolean);
+      const productos = idsProd.length ? await db.collection('productos_catalogo').find({ _id: { $in: idsProd } }, { projection: { unidad: 1, unidadesPorBulto: 1 } }).toArray() : [];
+      return { presupuesto, org, cliente, productos };
     });
-    const { presupuesto, org, cliente } = resultado;
+    const { presupuesto, org, cliente, productos } = resultado;
     const numeroDigitos = String(presupuesto.numero).padStart(5, '0');
-    const filas = (presupuesto.items || []).map(it => `
+    const mon = n => moneyImp(n, presupuesto.moneda);
+    const UNIDAD_IMP = { m2: 'm²', ml: 'ml', kg: 'kg', litro: 'l', unidad: 'u.', paquete: 'paq.', jornal: 'jornal' };
+    const prodPorId = {}; (productos || []).forEach(pr => { prodPorId[String(pr._id)] = pr; });
+    const hayBultos = (presupuesto.items || []).some(it => { const pr = it.productoId && prodPorId[String(it.productoId)]; return pr && pr.unidadesPorBulto > 0; });
+    const filas = (presupuesto.items || []).map(it => {
+      const pr = it.productoId ? prodPorId[String(it.productoId)] : null;
+      const unidad = pr && pr.unidad ? (UNIDAD_IMP[pr.unidad] || pr.unidad) : '';
+      const bultos = pr && pr.unidadesPorBulto > 0 ? numImp(Math.round(it.cantidad / pr.unidadesPorBulto * 100) / 100) : '—';
+      const subtotal = it.subtotal != null ? it.subtotal : (Number(it.cantidad) || 0) * (Number(it.precioUnitario) || 0);
+      return `
       <tr>
-        <td>${escHtml(it.sku || '—')} - ${escHtml(it.nombre)}</td>
-        <td class="num">${numImp(it.cantidad)}</td>
-        <td class="num">${moneyImp(it.precioUnitario, presupuesto.moneda)}</td>
-        <td class="num">${moneyImp(it.subtotal, presupuesto.moneda)}</td>
-      </tr>
-    `).join('');
+        <td>${escHtml(it.sku || '—')}</td>
+        <td>${escHtml(it.nombre)}${pr && pr.unidadesPorBulto > 0 ? `<br><span class="muted" style="font-size:11px">Rinde ${numImp(pr.unidadesPorBulto)} ${escHtml(unidad)} por bulto</span>` : ''}</td>
+        <td class="num">${numImp(it.cantidad)}${unidad ? ' ' + escHtml(unidad) : ''}</td>
+        ${hayBultos ? `<td class="num">${bultos}</td>` : ''}
+        <td class="num">${mon(it.precioUnitario)}</td>
+        <td class="num">${mon(subtotal)}</td>
+      </tr>`;
+    }).join('');
+    // Descuento: primero el %, después el monto fijo (mismo orden que calcularTotal).
+    const subtotalP = Number(presupuesto.subtotal) || 0;
+    const descPorc = Number(presupuesto.descuentoPorcentaje) || 0;
+    const descPorcMonto = descPorc ? round2(subtotalP * descPorc / 100) : 0;
+    const descMonto = Number(presupuesto.descuentoMonto) || 0;
     const ivaClienteLabel = (cliente && cliente.categoriaFiscal && CATEGORIA_FISCAL_LABEL[cliente.categoriaFiscal]) || '';
-    const headerHtml = encabezadoComprobante(org, {
-      letra: 'P',
-      numeroFmt: numeroDigitos,
-      fecha: fechaCorta(presupuesto.fecha),
-      tituloGrande: 'PRESUPUESTO'
-    });
+    const planes = presupuesto.planesTarjeta || [];
+    const headerHtml = encabezadoRemito(org, { numeroFmt: numeroDigitos, fecha: fechaLarga(presupuesto.fecha), titulo: 'PRESUPUESTO' });
     const bodyHtml = `
-      ${recuadroClienteComprobante({
-        nombre: nombreCompletoCliente(cliente) || presupuesto.clienteNombre,
-        iva: ivaClienteLabel,
-        cuit: cliente ? cliente.cuit : '',
-        domicilio: cliente ? cliente.domicilio : '',
-        localidad: cliente ? cliente.localidad : '',
-        provincia: cliente ? cliente.provincia : '',
-        email: cliente ? cliente.email : '',
-        condicionPago: cliente ? cliente.condicionPago : '',
-        observaciones: presupuesto.observaciones
-      })}
-      <p class="muted" style="margin:-8px 0 10px 0;font-size:11.5px">Este presupuesto no es un comprobante fiscal — es una propuesta comercial, válida hasta que ${escHtml(org && org.nombre || 'nuestra empresa')} confirme stock y condiciones al momento de la venta.</p>
-      <table>
-        <thead><tr><th>Descripción</th><th class="num">Cant.</th><th class="num">Precio Uni.</th><th class="num">Subtotal</th></tr></thead>
-        <tbody>${filas || '<tr><td colspan="4" class="muted">Sin ítems</td></tr>'}</tbody>
+      <p class="rm-hola">Te acercamos el presupuesto que nos pediste. Cualquier consulta, estamos a disposición.</p>
+      <div class="rm-tarjetas">
+        <div class="rm-card">
+          <h3>Cliente</h3>
+          <div class="rm-cli">${escHtml(nombreCompletoCliente(cliente) || presupuesto.clienteNombre || '')}</div>
+          <div class="rm-dato">
+            ${cliente && cliente.cuit ? `<div><span>CUIT</span>${escHtml(cliente.cuit)}</div>` : ''}
+            ${ivaClienteLabel ? `<div><span>IVA</span>${escHtml(ivaClienteLabel)}</div>` : ''}
+            ${cliente && cliente.domicilio ? `<div><span>Domicilio</span>${escHtml(cliente.domicilio)}</div>` : ''}
+            ${cliente && (cliente.localidad || cliente.provincia) ? `<div><span>Localidad</span>${escHtml([cliente.localidad, cliente.provincia].filter(Boolean).join(', '))}</div>` : ''}
+            ${cliente && (cliente.celular || cliente.telefono) ? `<div><span>Teléfono</span>${escHtml([cliente.celular, cliente.telefono].filter(Boolean).join(' / '))}</div>` : ''}
+            ${cliente && cliente.email ? `<div><span>Correo</span>${escHtml(cliente.email)}</div>` : ''}
+          </div>
+        </div>
+        <div class="rm-card">
+          <h3>Presupuesto</h3>
+          <div class="rm-dato">
+            <div><span>Fecha</span>${fechaLarga(presupuesto.fecha)}</div>
+            ${presupuesto.vendedor ? `<div><span>Vendedor</span>${escHtml(presupuesto.vendedor)}</div>` : ''}
+            <div><span>Moneda</span>${presupuesto.moneda === 'USD' ? 'Dólares' : 'Pesos'}</div>
+            ${cliente && cliente.condicionPago ? `<div><span>Cond. de pago</span>${escHtml(cliente.condicionPago)}</div>` : ''}
+          </div>
+        </div>
+      </div>
+      <table class="rm-items">
+        <thead><tr><th>Código</th><th>Producto</th><th class="num">Cantidad</th>${hayBultos ? '<th class="num">Bultos</th>' : ''}<th class="num">Precio unit.</th><th class="num">Subtotal</th></tr></thead>
+        <tbody>${filas || `<tr><td colspan="${hayBultos ? 6 : 5}" class="muted">Sin ítems</td></tr>`}</tbody>
       </table>
-      <table class="totales">
-        <tr><td>Subtotal</td><td class="num">${moneyImp(presupuesto.subtotal, presupuesto.moneda)}</td></tr>
-        ${presupuesto.descuentoMonto ? `<tr><td>Descuento</td><td class="num">-${moneyImp(presupuesto.descuentoMonto, presupuesto.moneda)}</td></tr>` : ''}
-        <tr class="total-final"><td>Total${(presupuesto.planesTarjeta || []).length ? ' (contado / transferencia)' : ''}</td><td class="num">${moneyImp(presupuesto.total, presupuesto.moneda)}</td></tr>
-      </table>
-      ${(presupuesto.planesTarjeta || []).length ? `
-      <p style="margin:14px 0 4px;font-weight:700">Pagando con tarjeta</p>
-      <table>
+      <div class="rm-totales">
+        ${descPorc || descMonto ? `<div><span>Subtotal</span><span>${mon(subtotalP)}</span></div>` : ''}
+        ${descPorc ? `<div class="rm-desc"><span>Descuento ${numImp(descPorc)}%</span><span>-${mon(descPorcMonto)}</span></div>` : ''}
+        ${descMonto ? `<div class="rm-desc"><span>Descuento</span><span>-${mon(descMonto)}</span></div>` : ''}
+        <div class="rm-total"><span>Total${planes.length ? ' contado / transf.' : ''}</span><span>${mon(presupuesto.total)}</span></div>
+      </div>
+      ${planes.length ? `
+      <div class="rm-sub-tit">Pagando con tarjeta</div>
+      <table class="rm-items">
         <thead><tr><th>Plan</th><th class="num">Recargo</th><th class="num">Total con tarjeta</th><th class="num">Valor cuota</th></tr></thead>
-        <tbody>${presupuesto.planesTarjeta.map(pt => `<tr><td>${escHtml(pt.nombre)}${pt.cuotas > 1 ? ' · ' + pt.cuotas + ' cuotas' : ''}${pt.leyenda ? '<br><span class="muted">' + escHtml(pt.leyenda) + '</span>' : ''}</td><td class="num">${pt.recargoPorcentaje ? numImp(pt.recargoPorcentaje) + '% · ' + moneyImp(pt.recargo, presupuesto.moneda) : '—'}</td><td class="num">${moneyImp(pt.total, presupuesto.moneda)}</td><td class="num">${pt.cuotas > 1 ? moneyImp(pt.valorCuota, presupuesto.moneda) : '—'}</td></tr>`).join('')}</tbody>
+        <tbody>${planes.map(pt => `<tr><td>${escHtml(pt.nombre)}${pt.cuotas > 1 ? ' · ' + pt.cuotas + ' cuotas' : ''}${pt.leyenda ? '<br><span class="muted">' + escHtml(pt.leyenda) + '</span>' : ''}</td><td class="num">${pt.recargoPorcentaje ? numImp(pt.recargoPorcentaje) + '% · ' + mon(pt.recargo) : '—'}</td><td class="num">${mon(pt.total)}</td><td class="num">${pt.cuotas > 1 ? mon(pt.valorCuota) : '—'}</td></tr>`).join('')}</tbody>
       </table>` : ''}
+      ${presupuesto.observaciones ? `<div class="rm-obs"><strong>Observaciones:</strong> ${escHtml(presupuesto.observaciones).replace(/\n/g, '<br>')}</div>` : ''}
       ${org && org.condicionVenta ? `<div class="cmp-condicion-venta"><strong>Condición de venta:</strong><br>${escHtml(org.condicionVenta)}</div>` : ''}
+      <p class="rm-nota">Este presupuesto no es un comprobante fiscal: es una propuesta comercial, sujeta a confirmación de stock y condiciones al momento de la venta.</p>
+      <div class="rm-gracias">¡Gracias por elegirnos!</div>
     `;
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.send(paginaImprimible({
