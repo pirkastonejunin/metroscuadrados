@@ -103,6 +103,43 @@
     --info:#7fa8ff; --info-soft:#1c2a4a;
     --shadow:0 1px 2px rgba(0,0,0,.2), 0 8px 20px -12px rgba(0,0,0,.5);
   }
+  /* Caja diaria simplificada (11/12/2026) */
+  .cd-top{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;}
+  .cd-top .izq{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+  .cd-top select{width:auto;min-width:220px;font-weight:700;}
+  .cd-top input[type=date]{width:auto;}
+  .cd-estado{padding:6px 12px;border-radius:999px;font-weight:800;font-size:13px;}
+  .cd-estado.abierta{background:var(--warn-soft);color:var(--warn);}
+  .cd-estado.cerrada{background:var(--ok-soft);color:var(--ok);}
+  .cd-cuenta{display:grid;grid-template-columns:1fr auto 1fr auto 1fr auto 1.3fr;align-items:center;gap:8px;text-align:center;}
+  .cd-cuenta .op{font-size:26px;font-weight:800;color:var(--muted);}
+  .cd-cuenta .b .t{font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;}
+  .cd-cuenta .b .v{font-size:22px;font-weight:800;margin-top:4px;}
+  .cd-cuenta .b.entro .v{color:var(--ok);} .cd-cuenta .b.salio .v{color:var(--danger);}
+  .cd-cuenta .b.total{background:var(--accent-soft);border-radius:12px;padding:10px;}
+  .cd-cuenta .b.total .v{font-size:26px;}
+  .cd-cuenta .b .v.negativo{color:var(--danger);}
+  .cd-dos{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+  .cd-lista h3{margin:0 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:15px;}
+  .cd-mov{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);font-size:13.5px;}
+  .cd-mov:last-child{border-bottom:none;}
+  .cd-mov .h{color:var(--muted);font-size:12px;width:42px;flex-shrink:0;}
+  .cd-mov .d{flex:1;min-width:0;} .cd-mov .d small{display:block;color:var(--muted);font-size:12px;}
+  .cd-mov .m{font-weight:800;white-space:nowrap;}
+  .cd-lista.entradas .m{color:var(--ok);} .cd-lista.salidas .m{color:var(--danger);}
+  .cd-cierre{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:stretch;}
+  .cd-cierre input.grande{font-size:24px;font-weight:800;padding:12px;}
+  .cd-semaforo{border-radius:12px;padding:16px;display:flex;flex-direction:column;justify-content:center;font-weight:800;height:100%;}
+  .cd-semaforo.mal{background:var(--danger-soft);color:var(--danger);}
+  .cd-semaforo.sobra{background:var(--warn-soft);color:var(--warn);}
+  .cd-semaforo.bien{background:var(--ok-soft);color:var(--ok);}
+  .cd-semaforo.neutro{background:var(--bg);color:var(--muted);}
+  .cd-semaforo .g{font-size:24px;}
+  .cd-acciones{margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+  details.cd-mas{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 16px;margin-bottom:10px;}
+  details.cd-mas summary{cursor:pointer;font-weight:700;}
+  details.cd-mas[open] summary{margin-bottom:10px;}
+  @media (max-width:760px){.cd-dos,.cd-cierre{grid-template-columns:1fr;}.cd-cuenta{grid-template-columns:1fr;}.cd-cuenta .op{display:none;}}
 </style>
 </head>
 <body>
@@ -215,15 +252,18 @@
     <!-- CHEQUES -->
     <!-- CAJA DIARIA -->
     <section id="tab-cajadiaria" class="hidden">
-      <div class="card">
-        <div class="row">
-          <div style="min-width:240px;flex:1"><label>Caja / cuenta</label><select id="cdCuenta" onchange="cargarCajaDiaria()"></select></div>
-          <div style="min-width:170px"><label>Día</label><input id="cdDia" type="date" onchange="cargarCajaDiaria()"></div>
-          <div class="row"><button class="btn small secondary" onclick="cambiarDiaCajaDiaria(-1)">◀ Día anterior</button><button class="btn small secondary" onclick="cambiarDiaCajaDiaria(1)">Día siguiente ▶</button></div>
+      <div class="card cd-top">
+        <div class="izq">
+          <select id="cdCuenta" onchange="cargarCajaDiaria()"></select>
+          <button class="btn small secondary" title="Día anterior" onclick="cambiarDiaCajaDiaria(-1)">◀</button>
+          <input id="cdDia" type="date" onchange="cargarCajaDiaria()">
+          <button class="btn small secondary" title="Día siguiente" onclick="cambiarDiaCajaDiaria(1)">▶</button>
+          <button class="btn small secondary" onclick="document.getElementById('cdDia').value=hoyLocalISO(); cargarCajaDiaria()">Hoy</button>
         </div>
+        <span id="cdEstado"></span>
       </div>
-      <div id="cdResumenDia"></div>
       <div id="cdContenido"></div>
+      <details class="cd-mas"><summary>Resumen de toda la Tesorería (todas las cajas y bancos)</summary><div id="cdResumenDia"></div></details>
     </section>
 
     <section id="tab-cheques" class="hidden">
@@ -322,6 +362,7 @@ function resolverOrgActiva(me){
 }
 
 let NOMBRE_USUARIO = '';
+let ES_ADMIN_TESO = false; // puede elegir la caja central (requiere módulo usuarios)
 async function iniciarApp(){
   let me;
   try{
@@ -330,6 +371,7 @@ async function iniciarApp(){
     me = await r.json();
     NOMBRE_USUARIO = (me.usuario && me.usuario.nombre) ? me.usuario.nombre : '';
     const tieneAcceso = me.rol && (me.rol.protegido || (me.rol.modulos||[]).includes('tesoreria'));
+    ES_ADMIN_TESO = !!(me.rol && (me.rol.protegido || (me.rol.modulos||[]).includes('usuarios')));
     if (!tieneAcceso) {
       document.getElementById('loginScreen').classList.add('hidden');
       document.getElementById('sinAccesoScreen').classList.remove('hidden');
@@ -474,7 +516,8 @@ function opcionesCuentaMovimiento(){
   return cajas.concat(bancos).join('') || '<option value="">No tenés ninguna caja/banco habilitada</option>';
 }
 
-function abrirMovimientoManual(){
+function abrirMovimientoManual(pre){
+  pre = pre || {};
   document.getElementById('modalRoot').innerHTML = `
     <div class="modal-bg">
       <div class="modal">
@@ -482,11 +525,11 @@ function abrirMovimientoManual(){
         <h2>Movimiento manual</h2>
         <div class="grid2">
           <div><label>Cuenta *</label><select id="mmCuenta">${opcionesCuentaMovimiento()}</select></div>
-          <div><label>Tipo *</label><select id="mmTipo"><option value="ingreso">Ingreso</option><option value="egreso">Egreso</option></select></div>
+          <div><label>Tipo *</label><select id="mmTipo"><option value="ingreso">Ingreso</option><option value="egreso" ${pre.tipo==='egreso'?'selected':''}>Egreso</option></select></div>
         </div>
         <div class="grid2" style="margin-top:10px">
           <div><label>Monto *</label><input id="mmMonto" type="number" min="0.01" step="0.01"></div>
-          <div><label>Fecha</label><input id="mmFecha" type="date" value="${new Date(Date.now()-3*3600000).toISOString().slice(0,10)}"></div>
+          <div><label>Fecha</label><input id="mmFecha" type="date" value="${pre.fecha || new Date(Date.now()-3*3600000).toISOString().slice(0,10)}"></div>
         </div>
         <div style="margin-top:10px"><label>Motivo</label><input id="mmMotivo" placeholder="Ej: Retiro para gastos de caja chica"></div>
         <div style="margin-top:10px"><label>Observaciones</label><textarea id="mmObservaciones"></textarea></div>
@@ -495,6 +538,7 @@ function abrirMovimientoManual(){
       </div>
     </div>
   `;
+  if (pre.cuenta) { const sel = document.getElementById('mmCuenta'); if ([...sel.options].some(o => o.value === pre.cuenta)) sel.value = pre.cuenta; }
 }
 async function guardarMovimientoManual(){
   const cuenta = document.getElementById('mmCuenta').value;
@@ -518,6 +562,7 @@ async function guardarMovimientoManual(){
     cerrarModal();
     await cargarSaldos();
     if (!document.getElementById('tab-movimientos').classList.contains('hidden')) await cargarMovimientos();
+    if (!document.getElementById('tab-cajadiaria').classList.contains('hidden')) await cargarCajaDiaria();
   }catch(e){ errEl.textContent = e.message; }
 }
 
@@ -1103,10 +1148,10 @@ async function cargarCajaDiaria(){
 let resumenDiaActual = null;
 async function cargarResumenDia(dia){
   const cont = document.getElementById('cdResumenDia');
-  cont.innerHTML = '<div class="card"><p class="muted">Cargando resumen del día…</p></div>';
+  cont.innerHTML = '<p class="muted">Cargando resumen del día…</p>';
   let r;
   try { r = await fetch(BASE + '/caja-diaria/resumen?dia=' + dia, {headers: headersAuth()}); } catch (e) { r = null; }
-  if (!r || !r.ok) { cont.innerHTML = '<div class="card"><p class="err">No se pudo cargar el resumen del día.</p></div>'; return; }
+  if (!r || !r.ok) { cont.innerHTML = '<p class="err">No se pudo cargar el resumen del día.</p>'; return; }
   const d = await r.json();
   if (document.getElementById('cdDia').value !== dia) return; // cambió el día mientras cargaba
   resumenDiaActual = d;
@@ -1118,8 +1163,7 @@ async function cargarResumenDia(dia){
   const filas = ['efectivo','transferencia','tarjeta','cheque','interna','otro'].map(filaForma).join('');
   const detalle = d.detalle.filter(x => x.forma !== 'interna' || true);
   document.getElementById('cdResumenDia').innerHTML = `
-    <div class="card" style="border-color:var(--accent)">
-      <h3 style="margin-top:0">Resumen del día — toda la Tesorería</h3>
+    <div>
       ${(d.cierresDia && d.cierresDia.length) ? `<div style="margin-bottom:14px"><h4 style="margin:0 0 6px">Cierres enviados a administración</h4><div style="overflow-x:auto"><table>
         <thead><tr><th>Caja</th><th>Contado</th><th>Sistema</th><th>Diferencia</th><th>Transferido a</th><th>Cerró</th></tr></thead>
         <tbody>${d.cierresDia.map(c => `<tr><td>${escapeHtml(c.cuentaNombre)}</td><td>${moneyMoneda(c.efectivoContado, c.moneda)}</td><td>${moneyMoneda(c.saldoSistema, c.moneda)}</td><td class="${c.diferencia<0?'vencido':''}">${c.diferencia===0?'Cuadra':moneyMoneda(c.diferencia, c.moneda)}</td><td>${c.montoTransferido>0 ? moneyMoneda(c.montoTransferido, c.moneda) + ' → ' + escapeHtml(c.cajaCentralNombre) : '—'}</td><td class="muted">${escapeHtml(c.usuarioNombre||'')} · ${new Date(c.createdAt).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
@@ -1148,87 +1192,135 @@ async function cargarResumenDia(dia){
       </table></div>
     </div>`;
 }
+// Pantalla simplificada para el cajero (11/12/2026, pedido de Matias: "que sea
+// más intuitivo y fácil de entender para el cajero y que pueda controlar sus
+// operaciones diarias"). Arriba la cuenta del día (arranqué + entró − salió =
+// tiene que haber), dos listas (entró / salió), el cierre en 3 pasos y el resto
+// (por concepto, toda la Tesorería, últimos cierres, caja central) plegado.
+function horaMovCaja(f){
+  const d = new Date(f);
+  return (d.getUTCHours()===0 && d.getUTCMinutes()===0) ? '—' : d.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+}
+function listaMovCaja(movs, m, vacio){
+  const ORIG = { manual:'Movimiento manual', venta:'Cobro de venta', compra:'Pago de compra', cheque:'Cheque', transferencia:'Transferencia', cobro_cuenta:'Cobro a cuenta' };
+  if (!movs.length) return `<p class="muted">${vacio}</p>`;
+  return movs.map(x => {
+    const det = [x.motivo, x.observaciones].filter(Boolean).map(escapeHtml).join(' — ');
+    const quien = x.usuarioNombre ? ' · ' + escapeHtml(x.usuarioNombre) : '';
+    return `<div class="cd-mov"><span class="h">${horaMovCaja(x.fecha)}</span><span class="d">${ORIG[x.origen] || escapeHtml(x.origen||'Movimiento')}<small>${det}${quien}</small></span><span class="m">${moneyMoneda(x.monto, m)}</span></div>`;
+  }).join('');
+}
 function renderCajaDiaria(){
   const d = cajaDiariaActual, m = d.cuenta.moneda, cont = document.getElementById('cdContenido');
   const ORIG = { manual:'Manual', venta:'Cobro de venta', compra:'Pago de compra', cheque:'Cheque', transferencia:'Transferencia', cobro_cuenta:'Cobro a cuenta' };
   const cierre = d.cierre;
+  const esCaja = d.cuenta.tipo === 'caja';
   const cierresPrev = (d.cierres || []).filter(c => c.dia !== d.dia);
+  const entradas = d.movimientos.filter(x => x.tipo === 'ingreso');
+  const salidas = d.movimientos.filter(x => x.tipo === 'egreso');
+  const est = document.getElementById('cdEstado');
+  if (est) { est.className = 'cd-estado ' + (cierre ? 'cerrada' : 'abierta'); est.textContent = cierre ? '✓ Caja cerrada' : '● Caja abierta'; }
+  const cuentaAttr = d.cuenta.tipo + ':' + d.cuenta._id;
+  const conTransferencia = esCaja && cajaCentral._id;
   cont.innerHTML = `
-    <div class="kpis">
-      ${kpiHtml('Saldo inicial', moneyMoneda(d.saldoInicial, m), 'Al comenzar el día')}
-      ${kpiHtml('Ingresos', moneyMoneda(d.ingresos, m), d.movimientos.filter(x=>x.tipo==='ingreso').length + ' movimientos')}
-      ${kpiHtml('Egresos', moneyMoneda(d.egresos, m), d.movimientos.filter(x=>x.tipo==='egreso').length + ' movimientos')}
-      ${kpiHtml('Saldo final (sistema)', moneyMoneda(d.saldoFinal, m), 'Lo que debería haber', d.saldoFinal < 0)}
+    <div class="card">
+      <div class="cd-cuenta">
+        <div class="b"><div class="t">Arranqué con</div><div class="v">${moneyMoneda(d.saldoInicial, m)}</div></div>
+        <div class="op">+</div>
+        <div class="b entro"><div class="t">Entró</div><div class="v">${moneyMoneda(d.ingresos, m)}</div></div>
+        <div class="op">−</div>
+        <div class="b salio"><div class="t">Salió</div><div class="v">${moneyMoneda(d.egresos, m)}</div></div>
+        <div class="op">=</div>
+        <div class="b total"><div class="t">Tiene que haber</div><div class="v ${d.saldoFinal < 0 ? 'negativo' : ''}">${moneyMoneda(d.saldoFinal, m)}</div></div>
+      </div>
+    </div>
+    <div class="cd-dos">
+      <div class="card cd-lista entradas">
+        <h3>⬇ Entró (${entradas.length}) ${cierre ? '' : `<button class="btn small secondary" onclick="abrirMovimientoManual({cuenta:'${cuentaAttr}', tipo:'ingreso', fecha:'${d.dia}'})">+ Registrar ingreso</button>`}</h3>
+        ${listaMovCaja(entradas, m, 'Todavía no entró nada en este día.')}
+      </div>
+      <div class="card cd-lista salidas">
+        <h3>⬆ Salió (${salidas.length}) ${cierre ? '' : `<button class="btn small secondary" onclick="abrirMovimientoManual({cuenta:'${cuentaAttr}', tipo:'egreso', fecha:'${d.dia}'})">+ Registrar gasto / retiro</button>`}</h3>
+        ${listaMovCaja(salidas, m, 'Todavía no salió nada en este día.')}
+      </div>
     </div>
     <div class="card">
-      <h3 style="margin-top:0">Resumen por concepto</h3>
+      ${cierre ? `
+        <h3 style="margin-top:0">Caja cerrada</h3>
+        <div class="cd-cierre">
+          <div>
+            <p style="margin-top:0">Cerró <strong>${escapeHtml(cierre.usuarioNombre||'')}</strong> el ${fechaHora(cierre.createdAt)}.</p>
+            <p>Contó <strong>${moneyMoneda(cierre.efectivoContado, m)}</strong> y el sistema decía <strong>${moneyMoneda(cierre.saldoSistema, m)}</strong>.</p>
+            ${cierre.montoTransferido > 0 ? `<p>Se enviaron <strong>${moneyMoneda(cierre.montoTransferido, m)}</strong> a «${escapeHtml(cierre.cajaCentralNombre||'caja central')}».</p>` : '<p class="muted">Cierre enviado a administración (sin transferencia de efectivo).</p>'}
+            ${cierre.observaciones ? `<p class="muted">Motivo / nota: ${escapeHtml(cierre.observaciones)}</p>` : ''}
+          </div>
+          ${semaforoCajaHtml(cierre.diferencia, m)}
+        </div>
+        <div class="cd-acciones">
+          <button class="btn secondary" onclick="imprimirCajaDiaria()">🖨️ Imprimir planilla</button>
+          <button class="btn small danger" onclick="reabrirCajaDiaria('${cierre._id}', ${cierre.montoTransferido > 0})">Reabrir día</button>
+        </div>
+      ` : `
+        <h3 style="margin-top:0">Cerrar la caja</h3>
+        <div class="cd-cierre">
+          <div>
+            <label>1. ${esCaja ? 'Contá el efectivo y escribí cuánto hay' : 'Escribí el saldo que muestra el banco'}</label>
+            <input id="cdContado" class="grande" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" oninput="actualizarDiferenciaCajaDiaria()">
+            <label style="margin-top:10px">2. Si no cuadra, contá por qué</label>
+            <input id="cdObs" placeholder="Ej: faltante de $500 por vuelto">
+          </div>
+          <div id="cdDif"><div class="cd-semaforo neutro"><div>Escribí lo que contaste</div><div style="font-weight:600;font-size:13px;margin-top:6px">Tiene que haber ${moneyMoneda(d.saldoFinal, m)}</div></div></div>
+        </div>
+        <div class="err" id="cdErr"></div>
+        <div class="cd-acciones">
+          <button class="btn" onclick="cerrarCajaDiaria()">3. ${conTransferencia ? 'Cerrar caja y enviar a administración' : 'Cerrar caja del día'}</button>
+          <button class="btn secondary" onclick="imprimirCajaDiaria()">🖨️ Imprimir planilla</button>
+          ${esCaja ? `<button class="btn secondary" onclick="abrirTransferencia()">🔁 Transferir a banco</button>` : ''}
+        </div>
+        ${conTransferencia ? `<p class="muted">Al cerrar, todo el efectivo contado se transfiere a «${escapeHtml(cajaCentral.nombre)}».</p>` : ''}
+        ${(esCaja && !cajaCentral._id) ? '<p class="muted" style="color:var(--warn)">No hay caja central de administración elegida: el cierre se guarda pero el efectivo no se transfiere.</p>' : ''}
+      `}
+    </div>
+    <details class="cd-mas"><summary>Resumen por concepto</summary>
       ${d.porOrigen.length ? `<table><thead><tr><th>Concepto</th><th>Mov.</th><th>Ingresos</th><th>Egresos</th></tr></thead><tbody>
         ${d.porOrigen.map(o => `<tr><td>${ORIG[o.origen] || escapeHtml(o.origen)}</td><td>${o.cantidad}</td><td>${o.ingresos ? moneyMoneda(o.ingresos, m) : '—'}</td><td>${o.egresos ? moneyMoneda(o.egresos, m) : '—'}</td></tr>`).join('')}
         <tr><td><strong>Total</strong></td><td></td><td><strong>${moneyMoneda(d.ingresos, m)}</strong></td><td><strong>${moneyMoneda(d.egresos, m)}</strong></td></tr>
       </tbody></table>` : '<p class="muted">Sin movimientos en este día.</p>'}
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0">Detalle de movimientos</h3>
-      ${d.movimientos.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Hora</th><th>Concepto</th><th>Detalle</th><th>Usuario</th><th>Ingreso</th><th>Egreso</th></tr></thead><tbody>
-        ${d.movimientos.map(x => `<tr>
-          <td class="muted">${new Date(x.fecha).getUTCHours()===0 && new Date(x.fecha).getUTCMinutes()===0 ? '—' : new Date(x.fecha).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}</td>
-          <td>${ORIG[x.origen] || escapeHtml(x.origen||'')}</td>
-          <td>${escapeHtml(x.motivo||'')}${x.observaciones ? ' <span class="muted">— ' + escapeHtml(x.observaciones) + '</span>' : ''}</td>
-          <td class="muted">${escapeHtml(x.usuarioNombre||'')}</td>
-          <td>${x.tipo==='ingreso' ? moneyMoneda(x.monto, m) : ''}</td><td>${x.tipo==='egreso' ? moneyMoneda(x.monto, m) : ''}</td></tr>`).join('')}
-      </tbody></table></div>` : '<p class="muted">Sin movimientos.</p>'}
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0">Cierre y arqueo</h3>
-      ${cierre ? `
-        <div class="kpis">
-          ${kpiHtml('Efectivo contado', moneyMoneda(cierre.efectivoContado, m), 'Cerrado por ' + escapeHtml(cierre.usuarioNombre||'') + ' el ' + fechaHora(cierre.createdAt))}
-          ${kpiHtml('Saldo según sistema', moneyMoneda(cierre.saldoSistema, m), 'Al momento del cierre')}
-          ${kpiHtml('Diferencia', moneyMoneda(cierre.diferencia, m), cierre.diferencia === 0 ? 'Caja cuadrada' : (cierre.diferencia > 0 ? 'Sobrante' : 'Faltante'), cierre.diferencia < 0)}
-        </div>
-        ${cierre.montoTransferido > 0 ? `<p>✅ Cierre enviado a administración. Se transfirieron <strong>${moneyMoneda(cierre.montoTransferido, m)}</strong> a «${escapeHtml(cierre.cajaCentralNombre||'caja central')}».</p>` : '<p>✅ Cierre enviado a administración (sin transferencia de efectivo).</p>'}
-        ${cierre.observaciones ? `<p class="muted">${escapeHtml(cierre.observaciones)}</p>` : ''}
-        <button class="btn small danger" onclick="reabrirCajaDiaria('${cierre._id}', ${cierre.montoTransferido > 0})">Reabrir día</button>
-      ` : `
-        <p class="muted" style="margin-top:0">Contá el efectivo que hay en la caja y cargalo: se compara contra el saldo del sistema, se envía el cierre a administración${(d.cuenta.tipo === 'caja' && cajaCentral._id) ? ' y <strong>todo el efectivo contado se transfiere a «' + escapeHtml(cajaCentral.nombre) + '»</strong>' : ''}.</p>
-        ${(d.cuenta.tipo === 'caja' && !cajaCentral._id) ? '<p class="muted" style="color:var(--warn)">No hay caja central de administración elegida: el cierre se guarda pero el efectivo no se transfiere. Elegila abajo, en "Caja central de administración".</p>' : ''}
-        <div class="row">
-          <div style="min-width:200px"><label>Efectivo contado *</label><input id="cdContado" type="number" min="0" step="0.01" oninput="actualizarDiferenciaCajaDiaria()"></div>
-          <div style="min-width:200px"><label>Diferencia</label><div id="cdDif" style="padding:9px 0;font-weight:800">—</div></div>
-          <div style="flex:1;min-width:220px"><label>Observaciones</label><input id="cdObs" placeholder="Ej: faltante de $500 por vuelto"></div>
-        </div>
-        <div class="err" id="cdErr"></div>
-        <button class="btn" style="margin-top:10px" onclick="cerrarCajaDiaria()">${(d.cuenta.tipo === 'caja' && cajaCentral._id) ? 'Cerrar caja y enviar a administración' : 'Cerrar caja del día'}</button>
-      `}
-      <button class="btn secondary" style="margin-top:10px;margin-left:6px" onclick="imprimirCajaDiaria()">🖨️ Imprimir planilla</button>
-      ${d.cuenta.tipo === 'caja' ? `<button class="btn secondary" style="margin-top:10px;margin-left:6px" onclick="abrirTransferencia()">🔁 Transferir a banco</button>` : ''}
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0">Caja central de administración</h3>
-      <p class="muted" style="margin-top:0">Al cerrar una caja, el efectivo contado se transfiere a esta caja. La elige un administrador.</p>
+    </details>
+    <details class="cd-mas"><summary>Últimos cierres de esta caja</summary>
+      ${cierresPrev.length ? `<table><thead><tr><th>Día</th><th>Sistema</th><th>Contado</th><th>Diferencia</th><th></th></tr></thead><tbody>
+        ${cierresPrev.map(c => `<tr><td>${c.dia.split('-').reverse().join('/')}</td><td>${moneyMoneda(c.saldoSistema, m)}</td><td>${moneyMoneda(c.efectivoContado, m)}</td><td class="${c.diferencia<0?'vencido':''}">${c.diferencia===0?'Cuadra':moneyMoneda(c.diferencia, m)}</td><td><a href="#" onclick="event.preventDefault(); document.getElementById('cdDia').value='${c.dia}'; cargarCajaDiaria()">Ver</a></td></tr>`).join('')}
+      </tbody></table>` : '<p class="muted">Todavía no hay cierres anteriores.</p>'}
+    </details>
+    ${ES_ADMIN_TESO ? `<details class="cd-mas"><summary>Configuración: caja central de administración</summary>
+      <p class="muted" style="margin-top:8px">Al cerrar una caja, el efectivo contado se transfiere a esta caja.</p>
       <select id="cdCentral" onchange="elegirCajaCentral(this.value)" style="max-width:340px">
         <option value="">— Sin caja central —</option>
         ${cajasCache.map(c => `<option value="${c._id}" ${String(c._id)===String(cajaCentral._id)?'selected':''}>${escapeHtml(c.nombre)} (${escapeHtml(c.moneda)})</option>`).join('')}
       </select>
-    </div>
-    ${cierresPrev.length ? `<div class="card"><h3 style="margin-top:0">Últimos cierres</h3><table><thead><tr><th>Día</th><th>Sistema</th><th>Contado</th><th>Diferencia</th><th></th></tr></thead><tbody>
-      ${cierresPrev.map(c => `<tr><td>${c.dia.split('-').reverse().join('/')}</td><td>${moneyMoneda(c.saldoSistema, m)}</td><td>${moneyMoneda(c.efectivoContado, m)}</td><td class="${c.diferencia<0?'vencido':''}">${moneyMoneda(c.diferencia, m)}</td><td><a href="#" onclick="event.preventDefault(); document.getElementById('cdDia').value='${c.dia}'; cargarCajaDiaria()">Ver</a></td></tr>`).join('')}
-    </tbody></table></div>` : ''}
+    </details>` : ''}
   `;
+}
+function semaforoCajaHtml(dif, m){
+  dif = Math.round(Number(dif || 0) * 100) / 100;
+  if (dif === 0) return `<div class="cd-semaforo bien"><div>La caja cuadra</div><div class="g">✓ ${moneyMoneda(0, m)}</div></div>`;
+  return `<div class="cd-semaforo ${dif < 0 ? 'mal' : 'sobra'}"><div>${dif < 0 ? 'Falta plata' : 'Sobra plata'}</div><div class="g">${dif < 0 ? '−' : '+'} ${moneyMoneda(Math.abs(dif), m)}</div></div>`;
 }
 function actualizarDiferenciaCajaDiaria(){
   const v = document.getElementById('cdContado').value;
   const el = document.getElementById('cdDif');
-  if (v === '') { el.textContent = '—'; el.className = ''; return; }
-  const dif = Math.round((Number(v) - cajaDiariaActual.saldoFinal) * 100) / 100;
-  el.textContent = moneyMoneda(dif, cajaDiariaActual.cuenta.moneda) + (dif === 0 ? ' — cuadra' : dif > 0 ? ' (sobrante)' : ' (faltante)');
-  el.className = dif < 0 ? 'vencido' : '';
+  const d = cajaDiariaActual, m = d.cuenta.moneda;
+  if (v === '') { el.innerHTML = `<div class="cd-semaforo neutro"><div>Escribí lo que contaste</div><div style="font-weight:600;font-size:13px;margin-top:6px">Tiene que haber ${moneyMoneda(d.saldoFinal, m)}</div></div>`; return; }
+  const dif = Math.round((Number(v) - d.saldoFinal) * 100) / 100;
+  el.innerHTML = semaforoCajaHtml(dif, m).replace(/<\/div>$/, `<div style="font-weight:600;font-size:13px;margin-top:6px">Contaste ${moneyMoneda(Number(v), m)} y tiene que haber ${moneyMoneda(d.saldoFinal, m)}</div></div>`);
 }
 async function cerrarCajaDiaria(){
   const errEl = document.getElementById('cdErr'); errEl.textContent = '';
   const contado = document.getElementById('cdContado').value;
   if (contado === '') { errEl.textContent = 'Cargá el efectivo contado'; return; }
   const d = cajaDiariaActual;
+  const difCierre = Math.round((Number(contado) - d.saldoFinal) * 100) / 100;
+  if (difCierre !== 0 && !document.getElementById('cdObs').value.trim()) { errEl.textContent = 'La caja no cuadra: escribí el motivo de la diferencia en el paso 2.'; document.getElementById('cdObs').focus(); return; }
   try{
     const r = await fetch(BASE + '/caja-diaria/cierre', {method:'POST', headers: headersAuthJson(), body: JSON.stringify({
       cuentaTipo: d.cuenta.tipo, cuentaId: d.cuenta._id, dia: d.dia, efectivoContado: contado, observaciones: document.getElementById('cdObs').value.trim()
