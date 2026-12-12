@@ -806,7 +806,7 @@ function formularioProducto(p){
     </div>
     <div class="grid3" style="margin-top:10px">
       <div><label>Precio de venta ${p._id ? '<span class="muted">(lista Consumidor Final)</span>' : ''}</label><input id="fpPrecio" type="number" min="0" step="0.01" value="${p.precio!=null?p.precio:''}"></div>
-      <div><label>Costo</label><input id="fpCosto" type="number" min="0" step="0.01" value="${p.costo!=null?p.costo:''}"></div>
+      <div><label>Costo</label><input id="fpCosto" type="number" min="0" step="0.01" value="${p.costo!=null?p.costo:''}">${(() => { const e = (p.codigosProveedor||[]).find(x => String(x.proveedorId)===String(p.costoProveedorId||'')); return e ? `<div class="muted" style="font-size:11px;margin-top:2px">Costo de <b>${escapeHtml(e.proveedor||'')}</b>${e.codigo ? ' (cód. ' + escapeHtml(e.codigo) + ')' : ''}</div>` : ''; })()}</div>
       <div><label>% IVA</label><input id="fpPorcentajeIva" type="number" min="0" step="0.01" value="${p.porcentajeIva!=null?p.porcentajeIva:21}"></div>
     </div>
     <div class="grid3" style="margin-top:10px">
@@ -822,7 +822,7 @@ function formularioProducto(p){
       <div><label>Proveedor</label><select id="fpProveedorId">${opcionesProveedor(p.proveedorId)}</select></div>
     </div>
     ${(p.codigosProveedor||[]).length ? `<div style="margin-top:10px"><label>Códigos y costos por proveedor (de sus listas; se comparan en <a href="/admin-comparar-proveedores.html">Comparar proveedores</a>)</label>
-      <table style="font-size:12px"><thead><tr><th>Proveedor</th><th>Su código</th><th style="text-align:right">Costo</th><th style="text-align:right">Stock</th><th>Actualizado</th></tr></thead><tbody>${(p.codigosProveedor||[]).map(e => `<tr><td>${escapeHtml(e.proveedor||'')}</td><td>${escapeHtml(e.codigo||'')}</td><td style="text-align:right">${e.costo!=null ? (e.moneda==='USD'?'USD ':'$ ') + Number(e.costo).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—'}</td><td style="text-align:right">${e.stock!=null?e.stock:''}</td><td>${e.actualizadoEn ? new Date(e.actualizadoEn).toLocaleDateString('es-AR') : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      <table style="font-size:12px"><thead><tr><th>Proveedor</th><th>Su código</th><th style="text-align:right">Costo</th><th style="text-align:right">Stock</th><th>Actualizado</th></tr></thead><tbody>${(p.codigosProveedor||[]).map(e => `<tr${String(e.proveedorId)===String(p.costoProveedorId||p.proveedorId) ? ' style="font-weight:700"' : ''}><td>${escapeHtml(e.proveedor||'')}${String(e.proveedorId)===String(p.costoProveedorId||p.proveedorId) ? ' <span class="pill activo" title="El costo del producto sale de este proveedor">costo en uso</span>' : ''}</td><td>${escapeHtml(e.codigo||'')}</td><td style="text-align:right">${e.costo!=null ? (e.moneda==='USD'?'USD ':'$ ') + Number(e.costo).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—'}</td><td style="text-align:right">${e.stock!=null?e.stock:''}</td><td>${e.actualizadoEn ? new Date(e.actualizadoEn).toLocaleDateString('es-AR') : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <div class="grid3" style="margin-top:10px">
       <div><label>Vencimiento (informativo)</label><input id="fpFechaVencimiento" type="date" value="${p.fechaVencimiento ? String(p.fechaVencimiento).slice(0,10) : ''}"></div>
       <div><label>Unidades por bulto</label><input id="fpUnidadesPorBulto" type="number" min="0" step="1" value="${p.unidadesPorBulto!=null?p.unidadesPorBulto:''}"></div>
