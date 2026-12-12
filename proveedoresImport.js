@@ -405,12 +405,16 @@ function precioActual(prod, lista, cotizacion) {
 
 async function calcular(db, req, prov, regla, filas) {
   const soloComparar = !!regla.soloComparar;
+  const reglaOriginal = regla;
   if (soloComparar) regla = Object.assign({}, regla, { margenes: [] });
+  // (12/12/2026) "Usar el costo más bajo": el costo del producto es el del proveedor más barato (Colomé, Ventamat...), con stock si se pidió
+  const cfgMasBajo = await db.collection('config_general').findOne({ clave: 'costoMasBajo' });
+  const masBajo = { activo: !!(cfgMasBajo && cfgMasBajo.activo), conStock: !(cfgMasBajo && cfgMasBajo.conStock === false) };
   if (!soloComparar && !regla.margenes.length && !(regla.stock && regla.stock.activo)) throw err(400, 'La regla no tiene márgenes ni stock: no hay nada para actualizar además del costo. Agregá al menos una lista de precios o activá el stock.');
   const cotizacion = await db.collection('config_general').findOne({ orgId: req.orgId, clave: 'cotizacionDolar' }).then(d => d && d.valor);
   if (regla.moneda === 'USD' && !cotizacion) throw err(400, 'La lista está en dólares y no hay cotización del dólar cargada (Productos → Listas de precio).');
   const listas = new Map();
-  for (const m of regla.margenes) {
+  for (const m of (soloComparar && masBajo.activo ? reglaOriginal.margenes : regla.margenes)) {
     const l = await db.collection('productos_listas_precio').findOne(Object.assign({ _id: m.listaId }, filtroOrg(req)));
     if (!l) throw err(400, 'Una de las listas de precios de la regla ya no existe. Revisá la regla.');
     if (l.formula === 'cf_x_bulto') throw err(400, `La lista "${l.nombre}" se calcula sola (precio × bultos); sacala de los márgenes.`);
@@ -474,6 +478,41 @@ async function calcular(db, req, prov, regla, filas) {
     }
     for (const [k, lst] of porSkuLibre) if (lst.length === 1) { porCodigo.set(k, lst); productos.push(lst[0]); }
   }
+  // proveedores que aparecen en los productos (para elegir el costo más bajo y usar los márgenes del que gana)
+  const provInfo = new Map();
+  if (masBajo.activo) {
+    const idsProv = new Set();
+    for (const p of productos) { for (const e of p.codigosProveedor || []) if (e && e.proveedorId) idsProv.add(String(e.proveedorId)); if (p.costoProveedorId) idsProv.add(String(p.costoProveedorId)); if (p.proveedorId) idsProv.add(String(p.proveedorId)); }
+    idsProv.delete(String(prov._id));
+    const ps = idsProv.size ? await db.collection('proveedores').find({ _id: { $in: [...idsProv].map(oid).filter(Boolean) } }).project({ razonSocial: 1, nombreFantasia: 1, reglaImport: 1, descuentoCondicionPct: 1 }).toArray() : [];
+    for (const x of ps) {
+      provInfo.set(String(x._id), { nombre: x.nombreFantasia || x.razonSocial || '', margenes: (x.reglaImport && x.reglaImport.margenes) || [], desc: Number(x.descuentoCondicionPct) || 0 });
+      for (const m of (x.reglaImport && x.reglaImport.margenes) || []) {
+        if (listas.has(String(m.listaId))) continue;
+        const l = await db.collection('productos_listas_precio').findOne(Object.assign({ _id: m.listaId }, filtroOrg(req)));
+        if (l && l.formula !== 'cf_x_bulto') listas.set(String(l._id), l);
+      }
+    }
+    provInfo.set(String(prov._id), { nombre: prov.nombreFantasia || prov.razonSocial || '', margenes: reglaOriginal.margenes || [], desc: Number(prov.descuentoCondicionPct) || 0 });
+  }
+  const enPesosMB = (costo, moneda) => (moneda === 'USD' ? (cotizacion ? costo * cotizacion : null) : costo);
+  // Ofertas del producto: la de este proveedor (lo que trae la lista ahora) + las entradas guardadas de los demás + el costo actual del
+  // producto si viene de un proveedor sin entrada todavía. Se compara en pesos con el descuento por condición de pago de cada uno.
+  function elegirCostoMasBajo(p, propia) {
+    const ofertas = [Object.assign({ esPropio: true }, propia)];
+    const vistos = new Set([String(prov._id)]);
+    for (const e of p.codigosProveedor || []) {
+      if (!e || !e.proveedorId || vistos.has(String(e.proveedorId)) || !(e.costo > 0)) continue;
+      vistos.add(String(e.proveedorId)); ofertas.push({ proveedorId: e.proveedorId, costo: e.costo, moneda: e.moneda || 'ARS', stock: e.stock != null ? e.stock : null });
+    }
+    const pc = p.costoProveedorId || p.proveedorId;
+    if (pc && !vistos.has(String(pc)) && p.costo > 0) ofertas.push({ proveedorId: pc, costo: p.costo, moneda: p.moneda || 'ARS', stock: null });
+    for (const o of ofertas) { const inf = provInfo.get(String(o.proveedorId)) || {}; const ps = enPesosMB(o.costo, o.moneda); o.efectivo = ps == null ? null : ps * (1 - (inf.desc || 0) / 100); o.proveedor = inf.nombre || ''; o.margenes = inf.margenes || []; }
+    let validas = ofertas.filter(o => o.efectivo != null);
+    if (masBajo.conStock) { const conStock = validas.filter(o => o.stock == null || o.stock > 0); if (conStock.length) validas = conStock; }
+    validas.sort((a, b) => a.efectivo - b.efectivo || (b.esPropio ? 1 : 0) - (a.esPropio ? 1 : 0));
+    return validas[0] || ofertas[0];
+  }
   const ids = productos.map(p => p._id);
   const stockPrev = new Map();
   if (deposito && ids.length) {
@@ -533,17 +572,40 @@ async function calcular(db, req, prov, regla, filas) {
     const c = { productoId: p._id, sku: p.sku, nombre: p.nombre, fila: f.fila, codigo: f.codigo, moneda: regla.moneda };
     const entrada = codProv.entradaDe(p, prov._id);
     c.entradaAnterior = entrada ? { codigo: entrada.codigo || '', costo: entrada.costo != null ? entrada.costo : null, moneda: entrada.moneda || null, stock: entrada.stock != null ? entrada.stock : null } : null;
+    if (f.stock != null) c.stockLista = Math.max(0, redondear(f.stock, 3));
     if (soloComparar) {
-      // Solo para comparar: no se toca el producto, solo su entrada de este proveedor (y el stock de su depósito, si la regla lo carga)
+      // Proveedor alternativo: no cambia códigos, rubros ni datos de la caja del producto; guarda su entrada (y el stock de su depósito).
+      // El costo y los precios del producto solo cambian si está activado "usar el costo más bajo" y este proveedor resulta el más barato.
       c.vinculaCodigo = !entrada || codigoClave(entrada.codigo) !== k;
-      c.costoPrincipal = p.costo != null ? p.costo : null; c.monedaPrincipal = p.moneda || 'ARS';
-      c.precios = [];
-      if (f.precio != null && f.precio > 0) {
-        const iva = p.porcentajeIva != null ? p.porcentajeIva : 21;
-        let costo = f.precio * factorDesc * (1 + regla.recargoPct / 100);
-        if (regla.ivaIncluido) costo = costo / (1 + iva / 100);
-        costo = redondear(costo, decimales);
-        c.precioLista = f.precio;
+    } else {
+      if (campo === 'codigoExterno' && codigoClave(p.codigoExterno) !== k && !(entrada && codigoClave(entrada.codigo) === k)) c.vinculaCodigo = true; // mismo producto cargado por SKU: se le asocia el código del proveedor
+      // Dato de la caja que trae el portal: m² por caja (unidades por bulto) y si el precio es por m². Solo se completa; nunca se borra.
+      if (f.bulto > 0 && (f.bultoSoloSiFalta ? !(Number(p.unidadesPorBulto) > 0) : Number(p.unidadesPorBulto) !== f.bulto)) c.bultoNuevo = f.bulto;
+      // Precio por unidad/malla: si la ficha quedó con unidades por bulto (de importaciones anteriores), se quitan para que el precio de venta sea por unidad.
+      if (f.porUnidad && Number(p.unidadesPorBulto) > 1) c.bultoQuitar = p.unidadesPorBulto;
+      if (f.piezasM2 > 0) c.piezasM2 = f.piezasM2;
+      // Rubro (de las categorías de Tiendanube) y marca que trae el portal: solo se completan si el producto no los tiene
+      if (!p.rubro && f.rubroPortal) { const rr = resolverRubro(f.rubroPortal); if (rr.rubro) { c.rubroNuevo = rr.rubro; if (rr.subrubro && !p.subrubro) c.subrubroNuevo = rr.subrubro; } }
+      if (!p.marca && f.marca) c.marcaNueva = f.marca;
+      if (f.porM2 && p.unidad !== 'm2') c.pasaAM2 = true;
+    }
+
+    if (f.precio != null && f.precio > 0) {
+      const iva = p.porcentajeIva != null ? p.porcentajeIva : 21;
+      let costo = f.precio * factorDesc * (1 + regla.recargoPct / 100);
+      if (regla.ivaIncluido) costo = costo / (1 + iva / 100);
+      costo = redondear(costo, decimales);
+      c.precioLista = f.precio; if (f.precioOriginal) { c.precioOriginal = f.precioOriginal; c.monedaOriginal = f.monedaOriginal; }
+      c.costoProveedor = costo; // costo de ESTE proveedor (va a su entrada en codigosProveedor)
+      // Costo que queda en el producto: el de este proveedor o, con "usar el costo más bajo", el más barato de todos sus proveedores
+      const eleg = masBajo.activo ? elegirCostoMasBajo(p, { proveedorId: prov._id, costo, moneda: regla.moneda, stock: c.stockLista != null ? c.stockLista : null }) : null;
+      // soloComparar: solo toca el producto si este proveedor es el más barato; si gana otro, ese costo ya lo puso la lista del otro
+      // (salvo que el producto tenga hoy un costo distinto al del ganador: se corrige igual)
+      let objetivo = null;
+      if (!soloComparar) objetivo = eleg || { costo, moneda: regla.moneda, esPropio: true };
+      else if (eleg && (eleg.esPropio || p.costo == null || p.moneda !== eleg.moneda || Math.abs(p.costo - eleg.costo) >= 0.005)) objetivo = eleg;
+      if (soloComparar) {
+        // la vista previa muestra la variación del costo de ESTE proveedor
         c.costoAnterior = entrada && entrada.costo != null ? entrada.costo : null;
         c.monedaAnterior = (entrada && entrada.moneda) || regla.moneda;
         c.costoNuevo = costo;
@@ -551,55 +613,38 @@ async function calcular(db, req, prov, regla, filas) {
         c.variacionPct = comparable ? redondear((costo / comparable - 1) * 100, 1) : null;
         c.alerta = c.variacionPct != null && Math.abs(c.variacionPct) >= regla.alertaPct;
         c.cambiaCosto = c.costoAnterior == null || comparable !== costo;
-        // contra el costo del proveedor principal (en la misma moneda), para ver de un vistazo quién conviene
-        if (c.costoPrincipal != null && c.monedaPrincipal === regla.moneda && c.costoPrincipal > 0) c.vsPrincipalPct = redondear((costo / c.costoPrincipal - 1) * 100, 1);
-      } else if (!(regla.stock.activo && f.stock != null)) {
-        sinPrecio.push({ fila: f.fila, codigo: f.codigo, nombre: f.nombre || p.nombre });
-        continue;
+        if (p.costo != null && (p.moneda || 'ARS') === regla.moneda && p.costo > 0) c.vsPrincipalPct = redondear((costo / p.costo - 1) * 100, 1);
+        c.precios = [];
       }
-      if (f.stock != null) c.stockLista = Math.max(0, redondear(f.stock, 3));
-      if (deposito && f.stock != null) {
-        const nuevo = Math.max(0, redondear(f.stock, 3));
-        const ant = stockPrev.has(String(p._id)) ? stockPrev.get(String(p._id)) : 0;
-        c.stock = { anterior: ant, nuevo, cambia: Math.abs(ant - nuevo) > 0.0005 };
-      }
-      c.hayCambio = !!(c.vinculaCodigo || c.cambiaCosto || (c.stock && c.stock.cambia) || (c.stockLista != null && (!entrada || entrada.stock !== c.stockLista)));
-      cambios.push(c);
-      continue;
-    }
-    if (f.stock != null) c.stockLista = Math.max(0, redondear(f.stock, 3));
-    if (campo === 'codigoExterno' && codigoClave(p.codigoExterno) !== k && !(entrada && codigoClave(entrada.codigo) === k)) c.vinculaCodigo = true; // mismo producto cargado por SKU: se le asocia el código del proveedor
-    // Dato de la caja que trae el portal: m² por caja (unidades por bulto) y si el precio es por m². Solo se completa; nunca se borra.
-    if (f.bulto > 0 && (f.bultoSoloSiFalta ? !(Number(p.unidadesPorBulto) > 0) : Number(p.unidadesPorBulto) !== f.bulto)) c.bultoNuevo = f.bulto;
-    // Precio por unidad/malla: si la ficha quedó con unidades por bulto (de importaciones anteriores), se quitan para que el precio de venta sea por unidad.
-    if (f.porUnidad && Number(p.unidadesPorBulto) > 1) c.bultoQuitar = p.unidadesPorBulto;
-    if (f.piezasM2 > 0) c.piezasM2 = f.piezasM2;
-    // Rubro (de las categorías de Tiendanube) y marca que trae el portal: solo se completan si el producto no los tiene
-    if (!p.rubro && f.rubroPortal) { const rr = resolverRubro(f.rubroPortal); if (rr.rubro) { c.rubroNuevo = rr.rubro; if (rr.subrubro && !p.subrubro) c.subrubroNuevo = rr.subrubro; } }
-    if (!p.marca && f.marca) c.marcaNueva = f.marca;
-    if (f.porM2 && p.unidad !== 'm2') c.pasaAM2 = true;
-
-    if (f.precio != null && f.precio > 0) {
-      const iva = p.porcentajeIva != null ? p.porcentajeIva : 21;
-      let costo = f.precio * factorDesc * (1 + regla.recargoPct / 100);
-      if (regla.ivaIncluido) costo = costo / (1 + iva / 100);
-      costo = redondear(costo, decimales);
-      const costoPesos = regla.moneda === 'USD' ? costo * cotizacion : costo;
-      c.precioLista = f.precio; if (f.precioOriginal) { c.precioOriginal = f.precioOriginal; c.monedaOriginal = f.monedaOriginal; }
-      c.costoAnterior = p.costo != null ? p.costo : null;
-      c.monedaAnterior = p.moneda || 'ARS';
-      c.costoNuevo = costo;
-      const comparable = c.monedaAnterior === regla.moneda ? c.costoAnterior : null;
-      c.variacionPct = comparable ? redondear((costo / comparable - 1) * 100, 1) : null;
-      c.alerta = c.variacionPct != null && Math.abs(c.variacionPct) >= regla.alertaPct;
-      c.cambiaCosto = c.costoAnterior == null || comparable !== costo;
-      c.precios = [];
-      for (const m of regla.margenes) {
-        const l = listas.get(String(m.listaId));
-        if (l.alcance === 'seleccion' && !(l.productosIds || []).some(x => String(x) === String(p._id))) continue;
-        const nuevo = aplicarMargen(costoPesos, m, p.porcentajeIva, 21);
-        const ant = precioActual(p, l, cotizacion);
-        c.precios.push({ listaId: String(l._id), lista: l.nombre, predeterminada: !!l.predeterminada, anterior: ant, nuevo, cambia: ant == null || Math.abs(ant - nuevo) >= 0.005 });
+      if (objetivo) {
+        const costoP = objetivo.costo, monedaP = objetivo.moneda;
+        const costoPesos = monedaP === 'USD' ? costoP * cotizacion : costoP;
+        const ant = p.costo != null ? p.costo : null, monAnt = p.moneda || 'ARS';
+        const comparableP = monAnt === monedaP ? ant : null;
+        const cambiaP = ant == null || comparableP == null || Math.abs(comparableP - costoP) >= 0.00005;
+        if (!soloComparar || cambiaP) {
+          c.producto = { costo: costoP, moneda: monedaP, proveedorId: objetivo.proveedorId || prov._id, proveedor: objetivo.esPropio ? '' : (objetivo.proveedor || ''), anterior: ant, monedaAnterior: monAnt, cambia: cambiaP };
+          if (!soloComparar) {
+            c.costoAnterior = ant; c.monedaAnterior = monAnt; c.costoNuevo = costoP; c.moneda = monedaP;
+            c.variacionPct = comparableP ? redondear((costoP / comparableP - 1) * 100, 1) : null;
+            c.alerta = c.variacionPct != null && Math.abs(c.variacionPct) >= regla.alertaPct;
+            c.cambiaCosto = cambiaP;
+            if (!objetivo.esPropio) c.costoDe = objetivo.proveedor || 'otro proveedor';
+          } else c.alerta = c.alerta || (comparableP ? Math.abs((costoP / comparableP - 1) * 100) >= regla.alertaPct : false);
+          // márgenes: los de la regla del proveedor que da el costo (si tiene), si no los de esta regla
+          // (y si ninguno de los dos tiene, los del proveedor principal del producto: ej. Ventamat sin márgenes usa los de Colomé)
+          const princInfo = provInfo.get(String(p.proveedorId || '')) || {};
+          const margenes = [objetivo.margenes, reglaOriginal.margenes, princInfo.margenes].find(x => x && x.length) || [];
+          c.precios = [];
+          for (const m of margenes) {
+            const l = listas.get(String(m.listaId));
+            if (!l) continue;
+            if (l.alcance === 'seleccion' && !(l.productosIds || []).some(x => String(x) === String(p._id))) continue;
+            const nuevo = aplicarMargen(costoPesos, m, p.porcentajeIva, 21);
+            const antP = precioActual(p, l, cotizacion);
+            c.precios.push({ listaId: String(l._id), lista: l.nombre, predeterminada: !!l.predeterminada, anterior: antP, nuevo, cambia: antP == null || Math.abs(antP - nuevo) >= 0.005 });
+          }
+        }
       }
     } else if (!(regla.stock.activo && f.stock != null)) {
       sinPrecio.push({ fila: f.fila, codigo: f.codigo, nombre: f.nombre || p.nombre });
@@ -611,7 +656,7 @@ async function calcular(db, req, prov, regla, filas) {
       const ant = stockPrev.has(String(p._id)) ? stockPrev.get(String(p._id)) : 0;
       c.stock = { anterior: ant, nuevo, cambia: Math.abs(ant - nuevo) > 0.0005 };
     }
-    c.hayCambio = !!(c.vinculaCodigo || c.rubroNuevo || c.marcaNueva || c.cambiaCosto || c.bultoNuevo || c.bultoQuitar || c.pasaAM2 || (c.precios || []).some(x => x.cambia) || (c.stock && c.stock.cambia));
+    c.hayCambio = !!(c.vinculaCodigo || c.rubroNuevo || c.marcaNueva || c.cambiaCosto || c.bultoNuevo || c.bultoQuitar || c.pasaAM2 || (c.precios || []).some(x => x.cambia) || (c.producto && c.producto.cambia) || (c.stock && c.stock.cambia) || (soloComparar && c.stockLista != null && (!entrada || entrada.stock !== c.stockLista)));
     cambios.push(c);
   }
 
@@ -637,7 +682,8 @@ async function calcular(db, req, prov, regla, filas) {
     stockACero: aCero.length, alertas: cambios.filter(c => c.alerta).length,
     categoriasProveedor: Array.from(categoriasProv.values()).map(e => Object.assign(e, resolverRubro(e.texto))).sort((a, b) => b.cant - a.cant),
     deposito: deposito ? deposito.nombre : null, moneda: regla.moneda, cotizacionDolar: regla.moneda === 'USD' ? cotizacion : null,
-    soloComparar, codigosNuevos: cambios.filter(c => c.vinculaCodigo).length,
+    soloComparar, codigosNuevos: cambios.filter(c => c.vinculaCodigo).length, costoMasBajo: masBajo.activo,
+    costoDeOtro: cambios.filter(c => c.costoDe).length, productosCambianCosto: cambios.filter(c => c.producto && c.producto.cambia).length,
     masBaratos: soloComparar ? cambios.filter(c => c.vsPrincipalPct != null && c.vsPrincipalPct < 0).length : null
   };
   return { cambios, sinMatch, duplicados, sinPrecio, aCero, resumen, deposito, listas, cotizacion };
@@ -720,7 +766,7 @@ router.post('/:id/preview', authAdmin, async (req, res) => {
     const ordenadas = calc.cambios.filter(c => c.hayCambio).sort((a, b) => (b.alerta ? 1 : 0) - (a.alerta ? 1 : 0) || Math.abs(b.variacionPct || 0) - Math.abs(a.variacionPct || 0));
     res.json({
       resumen: calc.resumen,
-      muestra: ordenadas.slice(0, 300).map(c => ({ sku: c.sku, nombre: c.nombre, fila: c.fila, precioLista: c.precioLista, precioOriginal: c.precioOriginal || null, monedaOriginal: c.monedaOriginal || null, costoAnterior: c.costoAnterior, monedaAnterior: c.monedaAnterior, costoNuevo: c.costoNuevo, moneda: c.moneda, variacionPct: c.variacionPct, alerta: c.alerta, precios: c.precios, stock: c.stock, bultoNuevo: c.bultoNuevo || null, bultoQuitar: c.bultoQuitar || null, piezasM2: c.piezasM2 || null, vsPrincipalPct: c.vsPrincipalPct != null ? c.vsPrincipalPct : null })),
+      muestra: ordenadas.slice(0, 300).map(c => ({ sku: c.sku, nombre: c.nombre, fila: c.fila, precioLista: c.precioLista, precioOriginal: c.precioOriginal || null, monedaOriginal: c.monedaOriginal || null, costoAnterior: c.costoAnterior, monedaAnterior: c.monedaAnterior, costoNuevo: c.costoNuevo, moneda: c.moneda, variacionPct: c.variacionPct, alerta: c.alerta, precios: c.precios, stock: c.stock, bultoNuevo: c.bultoNuevo || null, bultoQuitar: c.bultoQuitar || null, piezasM2: c.piezasM2 || null, vsPrincipalPct: c.vsPrincipalPct != null ? c.vsPrincipalPct : null, costoDe: c.costoDe || null, producto: c.producto || null })),
       hayMas: ordenadas.length > 300,
       sinMatch: calc.sinMatch.slice(0, 500), duplicados: calc.duplicados.slice(0, 50), sinPrecio: calc.sinPrecio.slice(0, 50),
       aCero: calc.aCero.slice(0, 100).map(a => ({ sku: a.sku, nombre: a.nombre, anterior: a.anterior }))
@@ -748,16 +794,32 @@ router.post('/:id/aplicar', authAdmin, async (req, res) => {
           if (regla.soloComparar) {
             // Solo para comparar: únicamente la entrada de este proveedor en el producto (+ el stock de su depósito)
             const datos = { proveedor: prov.razonSocial || '', codigo: String(c.codigo).trim(), actualizadoEn: ahora };
-            if (c.costoNuevo != null) { datos.costo = c.costoNuevo; datos.moneda = c.moneda; datos.precioLista = c.precioLista != null ? c.precioLista : null; costos++; }
+            if (c.costoProveedor != null) { datos.costo = c.costoProveedor; datos.moneda = regla.moneda; datos.precioLista = c.precioLista != null ? c.precioLista : null; }
             if (c.stockLista != null) datos.stock = c.stockLista;
             if (c.vinculaCodigo) vinculados++;
             opsProd.push(...codProv.opsEntrada(c.productoId, prov._id, datos));
+            // "usar el costo más bajo": este proveedor es el más barato (o hay que corregir el costo al del más barato)
+            if (c.producto && c.producto.cambia) {
+              opsProd.push({ updateOne: { filter: { _id: c.productoId }, update: { $set: { costo: c.producto.costo, moneda: c.producto.moneda, costoActualizadoEn: ahora, costoProveedorId: oid(c.producto.proveedorId) || prov._id, updatedAt: ahora } } } });
+              costos++;
+            }
+            if (c.producto) {
+              for (const pr of (c.precios || [])) {
+                const lid = new ObjectId(pr.listaId);
+                if (!pr.cambia) continue;
+                opsProd.push({ updateOne: { filter: { _id: c.productoId, preciosPorLista: { $not: { $type: 'array' } } }, update: { $set: { preciosPorLista: [] } } } });
+                if (pr.predeterminada) opsProd.push({ updateOne: { filter: { _id: c.productoId }, update: { $set: { precio: pr.nuevo } } } });
+                opsProd.push({ updateOne: { filter: { _id: c.productoId }, update: { $set: { 'preciosPorLista.$[e].precio': pr.nuevo } }, arrayFilters: [{ 'e.listaId': lid }] } });
+                opsProd.push({ updateOne: { filter: { _id: c.productoId, 'preciosPorLista.listaId': { $ne: lid } }, update: { $push: { preciosPorLista: { listaId: lid, precio: pr.nuevo } } } } });
+                precios++;
+              }
+            }
             if (c.stock && c.stock.cambia) agregarStock(c.productoId, c.stock.anterior, c.stock.nuevo);
             continue;
           }
           const set = { updatedAt: ahora };
           if (c.vinculaCodigo) { set.codigoExterno = String(c.codigo).trim(); set.proveedorId = prov._id; set.proveedor = prov.razonSocial || ''; vinculados++; }
-          if (c.costoNuevo != null) { set.costo = c.costoNuevo; set.moneda = c.moneda; set.costoActualizadoEn = ahora; set.costoProveedorId = prov._id; costos++; }
+          if (c.costoNuevo != null && c.cambiaCosto !== false) { set.costo = c.costoNuevo; set.moneda = c.moneda; set.costoActualizadoEn = ahora; set.costoProveedorId = (c.producto && oid(c.producto.proveedorId)) || prov._id; costos++; }
           for (const pr of (c.precios || [])) if (pr.predeterminada) set.precio = pr.nuevo;
           if (c.bultoNuevo) { set.unidadesPorBulto = c.bultoNuevo; bultos++; }
           else if (c.bultoQuitar) { set.unidadesPorBulto = null; bultos++; }
@@ -788,12 +850,11 @@ router.post('/:id/aplicar', authAdmin, async (req, res) => {
       if (!regla.soloComparar) {
         const ops = [];
         for (const c of calc.cambios) {
-          if (c.costoNuevo == null) continue;
-          if (omitirAlertas && c.alerta) continue;
+          if (c.costoProveedor == null) continue;
           const a = c.entradaAnterior;
           const st = c.stockLista != null ? c.stockLista : (a ? a.stock : null);
-          if (a && codigoClave(a.codigo) === codigoClave(c.codigo) && a.costo === c.costoNuevo && a.moneda === c.moneda && a.stock === st) continue;
-          const datos = { proveedor: prov.razonSocial || '', codigo: String(c.codigo).trim(), costo: c.costoNuevo, moneda: c.moneda, precioLista: c.precioLista != null ? c.precioLista : null, actualizadoEn: ahora };
+          if (a && codigoClave(a.codigo) === codigoClave(c.codigo) && a.costo === c.costoProveedor && a.moneda === regla.moneda && a.stock === st) continue;
+          const datos = { proveedor: prov.razonSocial || '', codigo: String(c.codigo).trim(), costo: c.costoProveedor, moneda: regla.moneda, precioLista: c.precioLista != null ? c.precioLista : null, actualizadoEn: ahora };
           if (c.stockLista != null) datos.stock = c.stockLista;
           ops.push(...codProv.opsEntrada(c.productoId, prov._id, datos));
         }

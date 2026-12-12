@@ -10,6 +10,9 @@
 // regla de importación NO toca el costo, los precios ni el stock del producto: solo guarda su código y su costo acá.
 // El emparejamiento por descripción (equivalencias) de ese proveedor también guarda el código acá, sin pisar el de Colomé.
 //
+// Costo más bajo: con config_general { clave: 'costoMasBajo', activo, conStock } prendido, cada importación deja en el producto el costo
+// del proveedor más barato (ver calcular en proveedoresImport.js) y sus precios con los márgenes de la regla de ese proveedor.
+//
 // Comparador: GET /api/comparador-proveedores → productos con 2 o más proveedores, costo de cada uno en pesos (con el
 // descuento por condición de pago de cada proveedor) y cuál conviene. PUT /api/comparador-proveedores/condiciones/:id guarda
 // ese descuento (proveedores.descuentoCondicionPct).
@@ -117,6 +120,22 @@ router.get('/', auth, async (req, res) => {
       return { cotizacionDolar: cot || null, proveedores, total: filas.length, conAhorro: filas.filter(f => f.ahorroPct > 0).length, filas: filas.slice(0, 3000) };
     });
     res.json(out);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// "Usar el costo más bajo" (12/12/2026, Mato): al importar la lista de cualquier proveedor, el costo del producto (y sus precios)
+// queda en el del proveedor más barato; con conStock, el más barato que tenga stock disponible (si ninguno tiene, el más barato igual).
+router.get('/config', auth, async (req, res) => {
+  try {
+    const d = await conReintento(async () => (await getDb()).collection('config_general').findOne({ clave: 'costoMasBajo' }));
+    res.json({ activo: !!(d && d.activo), conStock: !(d && d.conStock === false) });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+router.put('/config', auth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    await conReintento(async () => (await getDb()).collection('config_general').updateOne({ clave: 'costoMasBajo' }, { $set: { clave: 'costoMasBajo', activo: !!b.activo, conStock: b.conStock !== false, updatedAt: new Date() } }, { upsert: true }));
+    res.json({ ok: true });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
