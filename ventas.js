@@ -954,6 +954,8 @@ router.post('/:id/desasociar', authAdmin, async (req, res) => {
       const nota = await db.collection('ventas').findOne(Object.assign({ _id: id }, filtroOrg(req)));
       if (!nota) throw err(404, 'Nota no encontrada');
       if (!nota.aplicadaA) throw err(400, 'La nota no está asociada a ningún comprobante.');
+      const factAp = await db.collection('ventas').findOne({ _id: nota.aplicadaA.ventaId }, { projection: { estado: 1 } });
+      if (factAp && factAp.estado === 'anulada') throw err(400, 'El comprobante al que está aplicada la nota ya se anuló: la nota se usó en esa anulación y no se puede liberar.');
       await desaplicarNota(db, nota);
     });
     res.json({ ok: true });
@@ -2220,7 +2222,7 @@ router.post('/:id/anular', authAdmin, async (req, res) => {
     const motivo = normalizarTexto(req.body && req.body.motivo);
 
     const resultado = await conReintento(() => enTransaccion(async (db) => {
-      const venta = await db.collection('ventas').findOne(Object.assign({ _id: id }, filtroOrg(req)));
+      let venta = await db.collection('ventas').findOne(Object.assign({ _id: id }, filtroOrg(req)));
       if (!venta) throw err(404, 'Venta no encontrada');
       if (venta.estado === 'anulada') throw err(400, 'Esta venta ya está anulada.');
       if (venta.importado) throw err(400, 'Es una venta histórica importada de Dux: no se puede anular desde acá.');
@@ -2235,6 +2237,20 @@ router.post('/:id/anular', authAdmin, async (req, res) => {
       // nada entregado, entregada del todo, o con uno o varios remitos
       // parciales — porque ahora puede haber una mezcla de ambas cosas
       // en la misma venta (parte entregada, parte todavía comprometida).
+      // (12/12/2026, venta 39 de PIRKA CHIVILCOY) Si la venta tenía Notas de Crédito aplicadas, primero se desasocian: la venta
+      // recupera su saldo y la anulación acredita el total pendiente. La nota sigue viva con su crédito libre (se puede aplicar
+      // a otra factura o anular aparte). Antes la anulación acreditaba solo lo que quedaba después de la nota y, si después
+      // se anulaba la nota, el cliente quedaba debiendo el importe de la nota.
+      const notasDesasociadas = [];
+      if (venta.tipoComprobante !== 'nota_credito' && (venta.notasAplicadas || []).length) {
+        for (const na of venta.notasAplicadas) {
+          const nota = await db.collection('ventas').findOne({ _id: na.notaId });
+          if (!nota || !nota.aplicadaA || String(nota.aplicadaA.ventaId) !== String(venta._id)) continue;
+          await desaplicarNota(db, nota);
+          notasDesasociadas.push({ notaId: nota._id, numero: nota.numero, letra: nota.letra || 'X', monto: na.monto });
+        }
+        venta = await db.collection('ventas').findOne({ _id: id });
+      }
       await revertirStockDeVentaAnulada(db, req, venta);
 
       // Cuenta corriente del cliente (2/10/2026; rama de Nota de Crédito
@@ -2246,10 +2262,18 @@ router.post('/:id/anular', authAdmin, async (req, res) => {
       // así que anularla necesita el movimiento inverso explícito: un
       // débito por el total, deshaciendo el crédito que se había dado.
       if (venta.tipoComprobante === 'nota_credito') {
+        // (12/12/2026) Casos viejos: la nota quedó aplicada a una factura que ya se anuló (la anulación solo acreditó el resto).
+        // Esa parte de la nota ya se "consumió" en la anulación de la factura, así que no se vuelve a cobrar.
+        let consumidoEnAnulada = 0;
+        if (venta.aplicadaA && venta.aplicadaA.ventaId) {
+          const fact = await db.collection('ventas').findOne({ _id: venta.aplicadaA.ventaId }, { projection: { estado: 1 } });
+          if (fact && fact.estado === 'anulada') consumidoEnAnulada = r2n(venta.aplicadaA.monto || 0);
+        }
         await desaplicarNota(db, venta);
-        if (venta.total > 0) {
+        const montoDebito = r2n((venta.total || 0) - consumidoEnAnulada);
+        if (montoDebito > 0.005) {
           await registrarMovimientoCuentaCorriente(db, req, {
-            clienteId: venta.clienteId, clienteNombre: venta.clienteNombre, tipo: 'debito', monto: venta.total, moneda: venta.moneda || 'ARS',
+            clienteId: venta.clienteId, clienteNombre: venta.clienteNombre, tipo: 'debito', monto: montoDebito, moneda: venta.moneda || 'ARS',
             concepto: `Anulación Nota de Crédito Nº ${venta.numero}`, origen: 'venta', ventaId: venta._id, observaciones: motivo
           });
         }
@@ -2264,7 +2288,8 @@ router.post('/:id/anular', authAdmin, async (req, res) => {
       const usuarioNombre = (req.usuario && req.usuario.nombre) ? req.usuario.nombre : '';
       await db.collection('ventas').updateOne(
         { _id: id, cae: { $exists: false }, fiscalEstado: { $ne: 'autorizando' } },
-        { $set: { estado: 'anulada', estadoAntesDeAnular: venta.estado, anuladaEn: ahora, anuladaPor: usuarioNombre, anuladaMotivo: motivo, updatedAt: ahora } }
+        { $set: Object.assign({ estado: 'anulada', estadoAntesDeAnular: venta.estado, anuladaEn: ahora, anuladaPor: usuarioNombre, anuladaMotivo: motivo, updatedAt: ahora },
+          notasDesasociadas.length ? { notasDesasociadasAlAnular: notasDesasociadas } : {}) }
       );
       return db.collection('ventas').findOne({ _id: id });
     }));
