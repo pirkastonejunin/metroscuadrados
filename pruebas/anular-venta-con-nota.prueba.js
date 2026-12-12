@@ -1,5 +1,4 @@
-// Anular una venta que tiene una Nota de Crédito aplicada (12/12/2026, venta 39 de PIRKA CHIVILCOY): la anulación acredita el total
-// pendiente, la nota queda libre y, si después se anula la nota, el cliente queda en cero (antes quedaba debiendo el importe de la nota).
+// No se anula un comprobante con otro asociado (12/12/2026, venta 39 de PIRKA CHIVILCOY): primero se desasocia la nota.
 const assert = require('assert');
 const { start } = require('./harness');
 (async () => {
@@ -14,12 +13,17 @@ const { start } = require('./harness');
   assert([200, 201].includes(r.status), JSON.stringify(r.data)); const nc = r.data;
   r = await api('POST', `/api/ventas/${nc._id}/asociar`, { facturaId: String(v._id) }); assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(await saldo(), s0 + 1000);
+  // con la nota asociada no se puede anular ni la venta ni la nota
+  r = await api('POST', `/api/ventas/${v._id}/anular`, { motivo: 'error' }); assert.equal(r.status, 400, JSON.stringify(r.data));
+  assert(/asociada/.test(r.data.error), r.data.error);
+  r = await api('POST', `/api/ventas/${nc._id}/anular`, { motivo: 'error' }); assert.equal(r.status, 400, JSON.stringify(r.data));
+  assert.equal(await saldo(), s0 + 1000, 'nada cambió');
+  // desasociando primero, se anulan las dos y el cliente queda como al principio
+  r = await api('POST', `/api/ventas/${nc._id}/desasociar`, {}); assert.equal(r.status, 200, JSON.stringify(r.data));
   r = await api('POST', `/api/ventas/${v._id}/anular`, { motivo: 'error' }); assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(await saldo(), s0 - 4000, 'la anulación acredita el total de la venta; la nota queda como saldo a favor');
-  const notaDb = await db.collection('ventas').findOne({ _id: new (require('mongodb').ObjectId)(nc._id) });
-  assert(!notaDb.aplicadaA, 'la nota queda libre');
+  assert.equal(await saldo(), s0 - 4000);
   r = await api('POST', `/api/ventas/${nc._id}/anular`, { motivo: 'error' }); assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(await saldo(), s0, 'venta y nota anuladas: el cliente queda como al principio');
+  assert.equal(await saldo(), s0);
   console.log('OK anular venta con nota aplicada');
   process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

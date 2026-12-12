@@ -2222,7 +2222,7 @@ router.post('/:id/anular', authAdmin, async (req, res) => {
     const motivo = normalizarTexto(req.body && req.body.motivo);
 
     const resultado = await conReintento(() => enTransaccion(async (db) => {
-      let venta = await db.collection('ventas').findOne(Object.assign({ _id: id }, filtroOrg(req)));
+      const venta = await db.collection('ventas').findOne(Object.assign({ _id: id }, filtroOrg(req)));
       if (!venta) throw err(404, 'Venta no encontrada');
       if (venta.estado === 'anulada') throw err(400, 'Esta venta ya está anulada.');
       if (venta.importado) throw err(400, 'Es una venta histórica importada de Dux: no se puede anular desde acá.');
@@ -2237,19 +2237,19 @@ router.post('/:id/anular', authAdmin, async (req, res) => {
       // nada entregado, entregada del todo, o con uno o varios remitos
       // parciales — porque ahora puede haber una mezcla de ambas cosas
       // en la misma venta (parte entregada, parte todavía comprometida).
-      // (12/12/2026, venta 39 de PIRKA CHIVILCOY) Si la venta tenía Notas de Crédito aplicadas, primero se desasocian: la venta
-      // recupera su saldo y la anulación acredita el total pendiente. La nota sigue viva con su crédito libre (se puede aplicar
-      // a otra factura o anular aparte). Antes la anulación acreditaba solo lo que quedaba después de la nota y, si después
-      // se anulaba la nota, el cliente quedaba debiendo el importe de la nota.
-      const notasDesasociadas = [];
+      // (12/12/2026, pedido de Mato tras la venta 39 de PIRKA CHIVILCOY) No se anula un comprobante que tiene otro asociado:
+      // primero hay que desasociar la nota (o anularla). Si no, la anulación acreditaba solo el resto y el saldo quedaba mal.
       if (venta.tipoComprobante !== 'nota_credito' && (venta.notasAplicadas || []).length) {
-        for (const na of venta.notasAplicadas) {
-          const nota = await db.collection('ventas').findOne({ _id: na.notaId });
-          if (!nota || !nota.aplicadaA || String(nota.aplicadaA.ventaId) !== String(venta._id)) continue;
-          await desaplicarNota(db, nota);
-          notasDesasociadas.push({ notaId: nota._id, numero: nota.numero, letra: nota.letra || 'X', monto: na.monto });
+        const ns = venta.notasAplicadas.map(n => `NC ${etiquetaNota(n)}`).join(', ');
+        throw err(400, `No se puede anular: tiene ${venta.notasAplicadas.length > 1 ? 'asociadas las notas' : 'asociada la nota'} ${ns}. Desasociala o anulala primero.`);
+      }
+      if (venta.tipoComprobante === 'nota_credito' && venta.aplicadaA && venta.aplicadaA.ventaId) {
+        const factAp = await db.collection('ventas').findOne({ _id: venta.aplicadaA.ventaId }, { projection: { estado: 1 } });
+        // Casos viejos (factura ya anulada con la nota aplicada) sí se dejan anular: ver el débito de abajo.
+        if (!factAp || factAp.estado !== 'anulada') {
+          const ap = venta.aplicadaA;
+          throw err(400, `No se puede anular: la nota está asociada a ${ap.tipoComprobante === 'fiscal' ? 'la factura' : 'el comprobante'} Nº ${ap.numero}. Desasociala primero.`);
         }
-        venta = await db.collection('ventas').findOne({ _id: id });
       }
       await revertirStockDeVentaAnulada(db, req, venta);
 
@@ -2288,8 +2288,7 @@ router.post('/:id/anular', authAdmin, async (req, res) => {
       const usuarioNombre = (req.usuario && req.usuario.nombre) ? req.usuario.nombre : '';
       await db.collection('ventas').updateOne(
         { _id: id, cae: { $exists: false }, fiscalEstado: { $ne: 'autorizando' } },
-        { $set: Object.assign({ estado: 'anulada', estadoAntesDeAnular: venta.estado, anuladaEn: ahora, anuladaPor: usuarioNombre, anuladaMotivo: motivo, updatedAt: ahora },
-          notasDesasociadas.length ? { notasDesasociadasAlAnular: notasDesasociadas } : {}) }
+        { $set: { estado: 'anulada', estadoAntesDeAnular: venta.estado, anuladaEn: ahora, anuladaPor: usuarioNombre, anuladaMotivo: motivo, updatedAt: ahora } }
       );
       return db.collection('ventas').findOne({ _id: id });
     }));
