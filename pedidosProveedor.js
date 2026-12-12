@@ -232,6 +232,14 @@ router.post('/listado-pdf', auth, async (req, res) => {
       if (!items.length) throw err(404, 'No se encontraron los pedidos');
       if (new Set(items.map(i => String(i.proveedorId))).size > 1) throw err(400, 'El listado tiene que ser de un solo proveedor');
       const prov = await db.collection('proveedores').findOne({ _id: items[0].proveedorId }, { projection: { razonSocial: 1, nombreFantasia: 1, personaContacto: 1 } }) || {};
+      // (12/12/2026) En el PDF va el código de ESE proveedor (cada uno tiene los suyos: Colomé, Ventamat...); si no lo tiene, el SKU.
+      const pids = items.map(i => i.productoId).filter(Boolean);
+      if (pids.length) {
+        const { codigoDe } = require('./codigosProveedor');
+        const prods = await db.collection('productos_catalogo').find({ _id: { $in: pids } }, { projection: { codigoExterno: 1, proveedorId: 1, codigosProveedor: 1 } }).toArray();
+        const m = new Map(prods.map(p => [String(p._id), p]));
+        for (const it of items) { const p = it.productoId && m.get(String(it.productoId)); const c = p ? codigoDe(p, it.proveedorId) : ''; if (c) it.codigoProveedor = c; }
+      }
       return { items, prov };
     });
     const conCliente = !!b.conCliente;
@@ -267,7 +275,7 @@ router.post('/listado-pdf', auth, async (req, res) => {
       const alto = Math.max(pdf.heightOfString(nombre, { width: wProd - 6 }), 12) + 8;
       if (pdf.y + alto > pdf.page.height - 60) { pdf.addPage(); pdf.y = 40; cab(); }
       const y = pdf.y;
-      pdf.fillColor('#000').text(it.sku || '', xCod + 4, y, { width: wCod - 6, lineBreak: false });
+      pdf.fillColor('#000').text(it.codigoProveedor || it.sku || '', xCod + 4, y, { width: wCod - 6, lineBreak: false });
       pdf.text(nombre, xProd, y, { width: wProd - 6 });
       pdf.font('Helvetica-Bold').text(`${Number(it.cantidad).toLocaleString('es-AR', { maximumFractionDigits: 2 })} ${it.unidad === 'm2' ? 'm²' : 'u.'}`, xCant, y, { width: wCant - 6, align: 'right', lineBreak: false });
       if (conCliente) pdf.font('Helvetica').text(it.clienteNombre || '', xCli + 8, y, { width: wCli - 8, lineBreak: false });

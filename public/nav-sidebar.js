@@ -185,6 +185,7 @@
       { key: 'proveedores', href: '/admin-proveedores.html', modulo: 'proveedores', label: 'Proveedores', icon: ICONOS.proveedores },
       { key: 'compras', href: '/admin-compras.html', modulo: 'compras', label: 'Compras', icon: ICONOS.compras },
       { key: 'pedidos-proveedor', href: '/admin-pedidos-proveedor.html', modulo: 'pedidos_proveedor', label: 'Pedidos a proveedor', icon: ICONOS.compras },
+      { key: 'comparar-proveedores', href: '/admin-comparar-proveedores.html', modulo: 'proveedores', label: 'Comparar proveedores', icon: ICONOS.proveedores },
       { key: 'gastos', href: '/admin-gastos.html', modulo: 'gastos', label: 'Gastos', icon: ICONOS.gastos }
     ]},
     // Tesorería (2/10/2026): cajas, bancos y cheques — el día a día. El

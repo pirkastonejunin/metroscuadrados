@@ -14,4 +14,12 @@ function parecido(a, b) {
   for (const w of b) if (!a.includes(w)) pesoTotal += pesoDe(w);
   return comunes ? (2 * peso) / (pesoTotal + peso) : 0;
 }
-module.exports = { norm, tokensNombre, parecido };
+// Medidas del nombre (60x60, 20x120, 7.5x15...): dos productos con medidas distintas no son el mismo aunque el resto del nombre
+// coincida (12/12/2026, emparejar Colomé con Ventamat, que no comparten códigos).
+function medidas(tokens) { return tokens.filter(w => /^\d+(\.\d+)?x\d+(\.\d+)?(x\d+(\.\d+)?)?$/.test(w)).map(w => w.split('x').map(Number).sort((a, b) => a - b).join('x')); }
+function parecidoConMedida(a, b) {
+  const ma = medidas(a), mb = medidas(b);
+  if (ma.length && mb.length && !ma.some(m => mb.includes(m))) return 0;
+  return parecido(a, b);
+}
+module.exports = { norm, tokensNombre, parecido, medidas, parecidoConMedida };

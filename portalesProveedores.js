@@ -442,7 +442,77 @@ async function muestraVigorita(cred) {
   return prods.slice(0, 3).map(x => { const f = filaDeProductoVigoritaSF(x, 0); return { sku: f.codigo, nombre: x.ficha.fields && x.ficha.fields.Name, campos: Object.keys(x.ficha.fields || {}).filter(k => x.ficha.fields[k] != null).slice(0, 40), valores: { listas: f.listas, m2PorCaja: x.ficha.fields && x.ficha.fields.M2PorCaja__c, pesoCaja: x.ficha.fields && x.ficha.fields.PesoDeLaCaja__c }, camposImagen: ['defaultImage', 'mediaGroups'], imagenes: f.imagenes, m2PorCaja: f.bulto ? { campo: 'M2PorCaja__c', valor: f.bulto } : null, fila: f }; });
 }
 
+// ---------------------------------------------------------------- Ventamat (coopermatapp.ar)
+// (12/12/2026) Sistema de clientes de Ventamat: login con número de cliente + contraseña (POST /login, sesión por cookie) y
+// buscador de artículos POST /articulos/filtro { articulo, familia, marca } → [{ st_codigo3 (código), st_larga (descripción),
+// precio, st_actual1 (stock físico), disponible_low (disponible, lo que muestra el portal), st_medida, st_segren, fotos }].
+// Sin filtro el portal corta por tiempo (504), así que se lee por FAMILIA: solo las familias elegidas en la ficha del proveedor
+// (son ~120 y la mayoría no las vendemos). Cada familia tarda unos segundos.
+const VENTAMAT_BASE = process.env.VENTAMAT_URL || 'https://coopermatapp.ar';
+async function loginVentamat(cred) {
+  const jarra = nuevaJarra();
+  await pedirJson(VENTAMAT_BASE + '/login', {}, jarra);
+  const body = new URLSearchParams({ nroCliente: cred.usuario, password: cred.clave });
+  const r = await pedirJson(VENTAMAT_BASE + '/login', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' }, body: body.toString() }, jarra);
+  if (!r.ok) throw err(502, 'El portal de Ventamat no respondió al iniciar sesión (' + r.status + ').');
+  const j = await r.json().catch(() => null);
+  if (j && j.type === 'error') throw err(400, 'Ventamat rechazó el número de cliente o la clave guardados' + (j.text ? ': ' + j.text : '') + '. Revisalos en la ficha del proveedor.');
+  return jarra;
+}
+function opcionesDeSelect(html, id) {
+  const m = new RegExp('<select[^>]*id=["\']' + id + '["\'][^>]*>([\\s\\S]*?)</select>', 'i').exec(html);
+  if (!m) return [];
+  const out = []; const re = /<option[^>]*value=["']([^"']*)["'][^>]*>([\s\S]*?)<\/option>/gi; let x;
+  while ((x = re.exec(m[1]))) { const v = x[1].trim(), t = decodificarHtml(x[2].replace(/<[^>]+>/g, '')).trim(); if (v) out.push({ valor: v, nombre: t }); }
+  return out;
+}
+async function familiasVentamat(cred, jarraPrevia) {
+  const jarra = jarraPrevia || await loginVentamat(cred);
+  const r = await pedirJson(VENTAMAT_BASE + '/articulos/lista', { headers: { Accept: 'text/html' } }, jarra, 45000);
+  if (r.status >= 300 && r.status < 400) throw err(400, 'Ventamat no dejó entrar: revisá el número de cliente y la clave guardados.');
+  if (!r.ok) throw err(502, 'La lista de artículos de Ventamat respondió con un error (' + r.status + ').');
+  const html = await r.text();
+  const fam = opcionesDeSelect(html, 'cmbFamilia');
+  if (!fam.length) throw err(502, 'No encontré las familias en la página de artículos de Ventamat: puede haber cambiado el sitio.');
+  return { jarra, familias: fam, marcas: opcionesDeSelect(html, 'cmbMarca') };
+}
+function filaDeArticuloVentamat(a, i, familia) {
+  const nombre = String(a.st_larga || '').replace(/\s+/g, ' ').trim();
+  const disp = Number(a.disponible_low);
+  return { fila: i + 1, codigo: String(a.st_codigo3 == null ? '' : a.st_codigo3).trim(), nombre, precio: numero(a.precio), moneda: 'ARS', stock: Number.isFinite(disp) ? Math.max(0, disp) : null, stockCelda: a.disponible_low, porM2: /\bX\s*M2?\b|X M\.?$/i.test(nombre), rubroPortal: familia || '', nota: String(a.st_segren || '').trim(), imagenes: (Array.isArray(a.fotos) ? a.fotos : []).map(f => VENTAMAT_BASE + '/img/productos/' + encodeURIComponent(f)) };
+}
+async function filasVentamat(cred, opciones) {
+  const elegidas = (opciones && opciones.familias) || [];
+  if (!elegidas.length) throw err(400, 'Elegí en la conexión del portal qué familias de Ventamat leer (las que vendés). Leer todas tarda demasiado.');
+  const { jarra, familias } = await familiasVentamat(cred);
+  const norm = t => String(t || '').trim().toUpperCase();
+  const quiero = new Set(elegidas.map(norm));
+  const usar = familias.filter(f => quiero.has(norm(f.nombre)) || quiero.has(norm(f.valor)));
+  if (!usar.length) throw err(400, 'Ninguna de las familias elegidas existe hoy en Ventamat. Volvé a elegirlas en la conexión del portal.');
+  const filas = []; const vistos = new Set();
+  await enLotes(usar, 3, async f => {
+    const body = new URLSearchParams({ articulo: '', familia: f.valor, marca: '' });
+    const r = await pedirJson(VENTAMAT_BASE + '/articulos/filtro', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' }, body: body.toString() }, jarra, 90000);
+    if (r.status >= 300 && r.status < 400) throw err(400, 'Ventamat cerró la sesión mientras se leía la lista. Probá de nuevo.');
+    if (!r.ok) throw err(502, 'Ventamat respondió con un error al leer la familia ' + f.nombre + ' (' + r.status + ').');
+    const lista = await r.json().catch(() => null);
+    if (!Array.isArray(lista)) throw err(502, 'Ventamat devolvió un formato inesperado en la familia ' + f.nombre + ': puede haber cambiado el sitio.');
+    for (const a of lista) { if (Number(a.st_baja) === 1) continue; const fl = filaDeArticuloVentamat(a, filas.length, f.nombre); if (!fl.codigo || vistos.has(fl.codigo)) continue; vistos.add(fl.codigo); filas.push(fl); }
+  });
+  if (!filas.length) throw err(502, 'Ventamat no devolvió artículos en las familias elegidas.');
+  filas.forEach((f, i) => { f.fila = i + 1; });
+  return filas.map(f => enMonedaDeLaRegla(f, (opciones && opciones.moneda) || 'ARS', opciones && opciones.cotizacion, opciones && opciones.ignorarMoneda));
+}
+async function muestraVentamat(cred, sku) {
+  const jarra = await loginVentamat(cred);
+  const body = new URLSearchParams({ articulo: String(sku || 'PORC'), familia: '', marca: '' });
+  const r = await pedirJson(VENTAMAT_BASE + '/articulos/filtro', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' }, body: body.toString() }, jarra, 60000);
+  const lista = r.ok ? await r.json().catch(() => []) : [];
+  return (Array.isArray(lista) ? lista : []).slice(0, 3).map(a => { const f = filaDeArticuloVentamat(a, 0, ''); return { sku: f.codigo, nombre: f.nombre, campos: Object.keys(a), valores: a, camposImagen: ['fotos'], imagenes: f.imagenes, m2PorCaja: null, fila: f }; });
+}
+
 const CONECTORES = {
+  ventamat: { nombre: 'Ventamat (coopermatapp.ar)', url: VENTAMAT_BASE, filas: filasVentamat, muestra: muestraVentamat, usuarioEs: 'Número de cliente', conFamilias: true },
   maxipiso: { nombre: 'Maxipiso (catálogo mayorista)', url: MAXIPISO_BASE, filas: filasMaxipiso, muestra: muestraMaxipiso },
   vigorita: { nombre: 'Vigorita (tienda mayorista)', url: VIGORITA_BASE, filas: filasVigorita, muestra: muestraVigorita }
 };
@@ -452,7 +522,7 @@ async function filasDePortal(portal, regla) {
   if (!con) throw err(400, 'Este proveedor no tiene un portal configurado.');
   if (portal.tipo === 'vigorita') return con.filas(portal.usuario && portal.claveCifrada ? { usuario: portal.usuario, clave: descifrar(portal.claveCifrada) } : {}, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar, ignorarMoneda: !!(regla && regla.ignorarMonedaPortal) }); // con usuario y clave ve los precios de las listas; sin ellos, solo lo público
   if (!portal.usuario || !portal.claveCifrada) throw err(400, 'Faltan el usuario y la clave del portal en la ficha del proveedor.');
-  return con.filas({ usuario: portal.usuario, clave: descifrar(portal.claveCifrada), totpSecreto: portal.totpCifrado ? descifrar(portal.totpCifrado) : '' }, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar, ignorarMoneda: !!(regla && regla.ignorarMonedaPortal) });
+  return con.filas({ usuario: portal.usuario, clave: descifrar(portal.claveCifrada), totpSecreto: portal.totpCifrado ? descifrar(portal.totpCifrado) : '' }, { moneda: regla && regla.moneda, cotizacion: regla && regla.cotizacionDolar, ignorarMoneda: !!(regla && regla.ignorarMonedaPortal), familias: portal.familias || [] });
 }
 
 async function muestraDePortal(portal, sku) {
@@ -462,4 +532,11 @@ async function muestraDePortal(portal, sku) {
   if (!portal.usuario || !portal.claveCifrada) throw err(400, 'Faltan el usuario y la clave del portal en la ficha del proveedor.');
   return con.muestra({ usuario: portal.usuario, clave: descifrar(portal.claveCifrada), totpSecreto: portal.totpCifrado ? descifrar(portal.totpCifrado) : '' }, sku);
 }
-module.exports = { enMonedaDeLaRegla, bultoDeProducto, muestraDePortal, imagenesDeProducto, camposImagen, CONECTORES, filasDePortal, cifrar, descifrar, codigoTotp, monedaDe, filaDeProductoMaxipiso, filaDeProductoVigorita, filasDeProductosVigorita, filaDeProductoVigoritaSF };
+// Familias (categorías) que ofrece el portal, para elegir cuáles leer (Ventamat)
+async function familiasDePortal(portal) {
+  if (!portal || portal.tipo !== 'ventamat') throw err(400, 'Este portal no se lee por familias.');
+  if (!portal.usuario || !portal.claveCifrada) throw err(400, 'Guardá primero el número de cliente y la clave.');
+  const r = await familiasVentamat({ usuario: portal.usuario, clave: descifrar(portal.claveCifrada) });
+  return { familias: r.familias.map(f => f.nombre), marcas: r.marcas.map(m => m.nombre) };
+}
+module.exports = { familiasDePortal, filaDeArticuloVentamat, enMonedaDeLaRegla, bultoDeProducto, muestraDePortal, imagenesDeProducto, camposImagen, CONECTORES, filasDePortal, cifrar, descifrar, codigoTotp, monedaDe, filaDeProductoMaxipiso, filaDeProductoVigorita, filasDeProductosVigorita, filaDeProductoVigoritaSF };

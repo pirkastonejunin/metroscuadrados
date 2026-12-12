@@ -55,6 +55,7 @@
             '<div style="flex:1;min-width:150px"><label>Columna del precio * (letra o título)</label><input id="pimpCPrecio" list="pimpCols" value="' + E(r.columnas.precio || '') + '"></div>' +
             '<div style="flex:1;min-width:150px"><label>Columna de stock (si manda)</label><input id="pimpCStock" list="pimpCols" value="' + E(r.columnas.stock || '') + '"></div>' +
             '<div style="flex:1;min-width:150px"><label>Columna de descripción (opcional)</label><input id="pimpCNombre" list="pimpCols" value="' + E(r.columnas.nombre || '') + '"></div></div>' +
+          '<div style="margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px"><label style="display:flex;gap:8px;align-items:flex-start;font-weight:700;color:var(--text)"><input type="checkbox" id="pimpSoloComparar" style="width:auto;margin-top:3px"' + (r.soloComparar ? ' checked' : '') + '> <span>Proveedor alternativo: solo para comparar<br><span class="muted" style="font-weight:400;font-size:12px">Para un proveedor que vende lo mismo que el principal con sus propios códigos (ej. Ventamat frente a Colomé). Su lista NO cambia el costo ni los precios de tus productos y NO crea productos: solo guarda su código y su costo en cada producto emparejado para verlo en “Comparar proveedores”. Si manda stock, se carga en su propio depósito. Los artículos suyos que no emparejes se ignoran.</span></span></label></div>' +
           '<div class="row" style="margin-top:8px">' +
             '<div style="flex:1;min-width:200px"><label>El código de la lista es…</label><select id="pimpMatch"><option value="codigoExterno"' + (r.matchPor === 'codigoExterno' ? ' selected' : '') + '>El código del proveedor (campo “Código externo” del producto)</option><option value="sku"' + (r.matchPor === 'sku' ? ' selected' : '') + '>Mi SKU</option></select></div>' +
             '<div style="width:170px"><label>La lista viene en…</label><select id="pimpMoneda" onchange="pimpAvisoMoneda()"><option value="ARS"' + (r.moneda === 'ARS' ? ' selected' : '') + '>Pesos</option><option value="USD"' + (r.moneda === 'USD' ? ' selected' : '') + '>Dólares</option></select></div></div>' +
@@ -100,8 +101,8 @@
     var ops = estado.conectores.map(function (c) { return '<option value="' + c.tipo + '"' + (p && p.tipo === c.tipo ? ' selected' : '') + '>' + E(c.nombre) + '</option>'; }).join('');
     return '<details class="card" ' + (p ? '' : '') + ' style="padding:12px"><summary style="cursor:pointer;font-weight:700">Portal del proveedor (actualizar sin subir archivos)' + (p ? ' <span class="pill activo">Conectado</span>' : '') + '</summary>' +
       '<div style="margin-top:10px"><p class="muted" style="margin:0 0 8px">Guardá el usuario y la clave con los que entrás al catálogo online de este proveedor: el sistema entra solo, lee los precios y los pasa por la misma regla de arriba (descuentos, IVA, márgenes y stock). La clave se guarda cifrada y nunca se vuelve a mostrar.</p>' +
-      '<div class="row"><div style="flex:1;min-width:200px"><label>Portal</label><select id="pptTipo">' + ops + '</select></div>' +
-      '<div style="flex:1;min-width:200px"><label>Usuario (mail)</label><input id="pptUsuario" autocomplete="off" value="' + E(p ? p.usuario : '') + '"></div>' +
+      '<div class="row"><div style="flex:1;min-width:200px"><label>Portal</label><select id="pptTipo" onchange="var c=estado.conectores.find(function(x){return x.tipo===this.value;}.bind(this));document.getElementById(\'pptUsuarioLbl\').textContent=(c&&c.usuarioEs)||\'Usuario (mail)\'">' + ops + '</select></div>' +
+      '<div style="flex:1;min-width:200px"><label id="pptUsuarioLbl">' + E(((estado.conectores.find(function (c) { return p ? c.tipo === p.tipo : false; }) || estado.conectores[0] || {}).usuarioEs) || 'Usuario (mail)') + '</label><input id="pptUsuario" autocomplete="off" value="' + E(p ? p.usuario : '') + '"></div>' +
       '<div style="flex:1;min-width:200px"><label>Clave</label><input id="pptClave" type="password" autocomplete="new-password" placeholder="' + (p && p.tieneClave ? '•••••••• (guardada — escribí una nueva para cambiarla)' : '') + '"></div></div>' +
       '<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Si el portal pide código de verificación en dos pasos</summary>' +
         '<div style="margin-top:6px"><label>Secreto del autenticador (la clave de texto que muestra al configurar la app)</label><input id="pptDosPasos" type="password" autocomplete="off" placeholder="' + (p && p.tieneDosPasos ? '•••• (guardado)' : 'Opcional') + '">' +
@@ -111,6 +112,10 @@
         '<textarea id="pptCodigoManual" readonly rows="3" style="width:100%;font-size:11px;font-family:monospace">' + E(CODIGO_VIGORITA) + '</textarea>' +
         '<div class="row" style="margin-top:6px;gap:8px"><button type="button" class="btn secondary small" onclick="pimpCopiarCodigo()">Copiar código</button><input type="file" id="pptArchivoManual" accept=".json,application/json" onchange="pimpSubirCargaManual()"></div>' +
         '<div class="err" id="pptManualErr"></div><div class="ok-msg" id="pptManualOk"></div></div></details>' : '') +
+      (p && (estado.conectores.find(function (c) { return c.tipo === p.tipo; }) || {}).conFamilias ? '<div style="margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:10px"><div style="font-weight:700">Familias a leer (' + (p.familias || []).length + ' elegidas)</div>' +
+        '<div class="muted" style="font-size:12px;margin:2px 0 6px">Este portal se lee por familia y tiene muchas que no vendés: tildá solo las que te interesan (ej. pisos, revestimientos, pegamentos, pastinas). Cada familia tarda unos segundos.</div>' +
+        '<div id="pptFamilias">' + ((p.familias || []).length ? '<div style="font-size:12px">' + p.familias.map(E).join(' · ') + '</div>' : '') + '</div>' +
+        '<button type="button" class="btn secondary small" style="margin-top:6px" onclick="pimpTraerFamilias()">Elegir familias del portal</button></div>' : '') +
       '<div class="err" id="pptErr"></div><div class="ok-msg" id="pptOk"></div>' +
       '<div class="row" style="margin-top:8px;gap:8px"><button type="button" class="btn" onclick="pimpGuardarPortal()">Guardar conexión</button>' + (p ? '<button type="button" class="btn secondary" onclick="pimpQuitarPortal()">Quitar</button>' : '') + '</div></div></details>';
   }
@@ -146,10 +151,22 @@
     inp.value = '';
   };
 
+  window.pimpTraerFamilias = async function () {
+    var box = document.getElementById('pptFamilias'), err = document.getElementById('pptErr'); err.textContent = '';
+    box.innerHTML = '<span class="muted">Entrando al portal…</span>';
+    try {
+      var d = await pedir('/' + estado.id + '/portal/familias');
+      var sel = (d.elegidas || []).map(function (x) { return String(x).toUpperCase(); });
+      box.innerHTML = '<div style="columns:3 200px;font-size:12px;max-height:300px;overflow:auto">' + d.familias.map(function (f) { return '<label style="display:flex;gap:6px;align-items:center;font-weight:500;margin:0 0 3px"><input type="checkbox" class="ppt-fam" style="width:auto" value="' + E(f) + '"' + (sel.indexOf(String(f).toUpperCase()) >= 0 ? ' checked' : '') + '> ' + E(f) + '</label>'; }).join('') + '</div><div class="muted" style="font-size:12px;margin-top:4px">Tildá y apretá “Guardar conexión” (no hace falta volver a escribir la clave).</div>';
+    } catch (e) { box.innerHTML = ''; err.textContent = e.message; }
+  };
   window.pimpGuardarPortal = async function () {
     var err = document.getElementById('pptErr'), ok = document.getElementById('pptOk'); err.textContent = ''; ok.textContent = '';
     try {
-      await pedir('/' + estado.id + '/portal', { method: 'PUT', body: JSON.stringify({ tipo: document.getElementById('pptTipo').value, usuario: document.getElementById('pptUsuario').value, clave: document.getElementById('pptClave').value, secretoDosPasos: document.getElementById('pptDosPasos').value }) });
+      var cuerpoP = { tipo: document.getElementById('pptTipo').value, usuario: document.getElementById('pptUsuario').value, clave: document.getElementById('pptClave').value, secretoDosPasos: document.getElementById('pptDosPasos').value };
+      var chks = document.querySelectorAll('.ppt-fam');
+      if (chks.length) cuerpoP.familias = Array.prototype.filter.call(chks, function (c) { return c.checked; }).map(function (c) { return c.value; });
+      await pedir('/' + estado.id + '/portal', { method: 'PUT', body: JSON.stringify(cuerpoP) });
       ok.textContent = 'Conexión guardada.';
       await window.cargarImportarListaTab(estado.id);
     } catch (e) { err.textContent = e.message; }
@@ -246,7 +263,8 @@
       recargoPct: document.getElementById('pimpRecargo').value, ivaIncluido: document.getElementById('pimpIva').checked, ignorarMonedaPortal: !!(document.getElementById('pimpIgnorarMoneda') && document.getElementById('pimpIgnorarMoneda').checked),
       margenes: leerMargenes(),
       stock: { activo: document.getElementById('pimpStockOn').checked, depositoId: document.getElementById('pimpDeposito') ? document.getElementById('pimpDeposito').value : '', ceroSiNoViene: document.getElementById('pimpCero') ? document.getElementById('pimpCero').checked : false },
-      alertaPct: document.getElementById('pimpAlerta').value
+      alertaPct: document.getElementById('pimpAlerta').value,
+      soloComparar: !!(document.getElementById('pimpSoloComparar') && document.getElementById('pimpSoloComparar').checked)
     };
     if ((!body.columnas.codigo || !body.columnas.precio) && !estado.portal && !body.todasLasHojas) { err.textContent = 'Indicá la columna del código y la del precio.'; return; }
     try { await pedir('/' + estado.id + '/regla', { method: 'PUT', body: JSON.stringify(body) }); ok.textContent = 'Regla grabada.'; estado.regla = body; }
@@ -276,11 +294,12 @@
       var filas = d.muestra.map(function (m) {
         var precios = (m.precios || []).map(function (p) { return '<div style="font-size:12px"><span class="muted">' + E(p.lista) + ':</span> ' + (p.anterior == null ? '—' : num(p.anterior)) + ' → <b>' + num(p.nuevo) + '</b></div>'; }).join('');
         var st = m.stock ? (m.stock.cambia ? m.stock.anterior + ' → <b>' + m.stock.nuevo + '</b>' : '<span class="muted">' + m.stock.nuevo + '</span>') : '';
+        var vp = m.vsPrincipalPct == null ? '' : '<div style="font-size:11px;font-weight:700;color:' + (m.vsPrincipalPct < 0 ? 'var(--ok, #1a7f4b)' : 'var(--danger)') + '">' + (m.vsPrincipalPct > 0 ? '+' : '') + num(m.vsPrincipalPct, 1) + '% vs principal</div>';
         var v = m.variacionPct == null ? '' : '<span style="color:' + (m.variacionPct > 0 ? 'var(--danger)' : 'var(--ok, #1a7f4b)') + ';font-weight:700">' + (m.variacionPct > 0 ? '+' : '') + num(m.variacionPct, 1) + '%</span>';
-        return '<tr' + (m.alerta ? ' style="background:rgba(214,69,65,.08)"' : '') + '><td>' + E(m.sku) + '</td><td>' + E(m.nombre) + (m.alerta ? ' <b style="color:var(--danger)">revisar</b>' : '') + (m.bultoNuevo ? ' <span class="muted" style="font-size:12px">· ' + num(m.bultoNuevo, 3) + ' m² por caja</span>' : '' + (m.piezasM2 ? ' <span class="muted" style="font-size:12px">· ' + m.piezasM2 + ' piezas por m² → precio por m² (lista × ' + m.piezasM2 + ')</span>' : '') + (m.bultoQuitar ? ' <span class="muted" style="font-size:12px">· se vende por unidad (quita ' + num(m.bultoQuitar, 3) + ' por bulto)</span>' : '')) + '</td><td style="text-align:right">' + mon(m.costoAnterior, m.monedaAnterior) + ' → <b>' + mon(m.costoNuevo, m.moneda) + '</b> ' + v + '</td><td>' + precios + '</td><td style="text-align:right">' + st + '</td></tr>';
+        return '<tr' + (m.alerta ? ' style="background:rgba(214,69,65,.08)"' : '') + '><td>' + E(m.sku) + '</td><td>' + E(m.nombre) + (m.alerta ? ' <b style="color:var(--danger)">revisar</b>' : '') + (m.bultoNuevo ? ' <span class="muted" style="font-size:12px">· ' + num(m.bultoNuevo, 3) + ' m² por caja</span>' : '' + (m.piezasM2 ? ' <span class="muted" style="font-size:12px">· ' + m.piezasM2 + ' piezas por m² → precio por m² (lista × ' + m.piezasM2 + ')</span>' : '') + (m.bultoQuitar ? ' <span class="muted" style="font-size:12px">· se vende por unidad (quita ' + num(m.bultoQuitar, 3) + ' por bulto)</span>' : '')) + '</td><td style="text-align:right">' + mon(m.costoAnterior, m.monedaAnterior) + ' → <b>' + mon(m.costoNuevo, m.moneda) + '</b> ' + v + vp + '</td><td>' + precios + '</td><td style="text-align:right">' + st + '</td></tr>';
       }).join('');
       estado.nuevos = d.sinMatch;
-      var sinMatch = d.sinMatch.length ? '<div style="margin-top:14px"><div style="font-weight:700">' + s.sinMatch + ' productos de la lista no están en tu sistema</div>' +
+      var sinMatch = d.sinMatch.length && !s.soloComparar ? '<div style="margin-top:14px"><div style="font-weight:700">' + s.sinMatch + ' productos de la lista no están en tu sistema</div>' +
         '<div class="muted" style="font-size:12px;margin:2px 0 6px">Marcá los que querés agregar. Se crean con este proveedor, el costo y los precios de la regla' + (s.deposito ? ' y el stock en ' + E(s.deposito) : '') + '. El rubro, la marca y el resto los completás después en la ficha.</div>' +
         '<label style="display:flex;gap:6px;align-items:center;font-weight:600;margin-bottom:4px"><input type="checkbox" style="width:auto" onchange="pimpMarcarNuevos(this.checked)"> Marcar todos los que tienen precio</label>' +
         '<div style="overflow:auto;max-height:340px"><table><thead><tr><th></th><th>Código de la lista</th><th>Nombre</th><th>SKU a usar</th><th style="text-align:right">Costo</th><th>Precios</th><th style="text-align:right">Stock</th></tr></thead><tbody>' +
@@ -307,8 +326,9 @@
           s.categoriasProveedor.map(function (c, i) { var sel = (c.rubro || '') + '|' + (c.subrubro || ''); return '<tr><td>' + E(c.texto) + '</td><td style="text-align:right">' + c.cant + '</td><td><select class="rc-sel" data-i="' + i + '"><option value="">— sin rubro —</option>' + opsR.replace('value="' + E(sel) + '"', 'value="' + E(sel) + '" selected') + '</select></td></tr>'; }).join('') +
           '</tbody></table></div><div style="margin-top:8px"><button type="button" class="btn secondary" onclick="pimpGuardarRubros()">Guardar rubros y revisar de nuevo</button> <span id="pimpRubrosMsg"></span></div></div>';
       }
-      var hayAlgo = s.bultosCambian || s.costosCambian || s.preciosCambian || s.stockCambia || d.sinMatch.some(function (n) { return n.costoNuevo != null; });
-      box.innerHTML = '<div class="row" style="gap:8px">' + tarjeta(s.vinculados, 'productos encontrados de ' + s.filasArchivo + ' filas') + tarjeta(s.costosCambian, 'costos cambian') + tarjeta(s.preciosCambian, 'precios cambian') + (s.bultosCambian ? tarjeta(s.bultosCambian, 'm² por caja se completan') : '') +
+      var hayAlgo = (s.soloComparar && s.codigosNuevos) || s.bultosCambian || s.costosCambian || s.preciosCambian || s.stockCambia || d.sinMatch.some(function (n) { return n.costoNuevo != null; });
+      if (s.soloComparar) estado.nuevos = [];
+      box.innerHTML = (s.soloComparar ? '<div class="muted" style="margin-bottom:6px">Proveedor solo para comparar: se guarda su código y su costo en cada producto' + (s.deposito ? ' y su stock en ' + E(s.deposito) : '') + '. No cambian tus costos ni precios. ' + (s.masBaratos ? '<b>En ' + s.masBaratos + ' productos es más barato que el principal.</b> ' : '') + 'Los ' + s.sinMatch + ' artículos sin emparejar se ignoran (emparejalos con “Buscar equivalencias”).</div>' : '') + '<div class="row" style="gap:8px">' + tarjeta(s.vinculados, 'productos encontrados de ' + s.filasArchivo + ' filas') + tarjeta(s.costosCambian, 'costos cambian') + tarjeta(s.preciosCambian, 'precios cambian') + (s.bultosCambian ? tarjeta(s.bultosCambian, 'm² por caja se completan') : '') +
         (s.deposito ? tarjeta(s.stockCambia, 'stock cambia en ' + E(s.deposito)) : '') + (s.alertas ? tarjeta(s.alertas, 'para revisar (variación grande)', 'var(--danger)') : '') + '</div>' +
         (s.moneda === 'USD' ? '<div class="muted" style="font-size:12px;margin-top:6px">Lista en dólares, dólar usado: $ ' + num(s.cotizacionDolar, 2) + '</div>' : '') +
         (filas ? '<div style="overflow:auto;max-height:420px;margin-top:10px"><table><thead><tr><th>SKU</th><th>Producto</th><th style="text-align:right">Costo</th><th>Precios</th><th style="text-align:right">Stock</th></tr></thead><tbody>' + filas + '</tbody></table></div>' + (d.hayMas ? '<div class="muted" style="font-size:12px">Se muestran los 300 con más cambio; el resto también se actualiza.</div>' : '') : '<p class="muted">No hay ningún cambio para aplicar.</p>') +
@@ -335,8 +355,12 @@
     if (!estado.portal && !estado.archivo) { err.textContent = 'Elegí primero el archivo de la lista (o conectá el portal).'; return; }
     box.innerHTML = '<span class="muted">Leyendo la lista y comparando nombres…</span>';
     try {
-      var d = await pedir('/' + estado.id + '/equivalencias', { method: 'POST', body: JSON.stringify(estado.portal ? { desdePortal: true } : { archivoBase64: estado.archivo }) });
+      var cuerpo = estado.portal ? { desdePortal: true } : { archivoBase64: estado.archivo };
+      var selBase = document.getElementById('pimpEqBase');
+      if (selBase && selBase.value) cuerpo.proveedorBaseId = selBase.value;
+      var d = await pedir('/' + estado.id + '/equivalencias', { method: 'POST', body: JSON.stringify(cuerpo) });
       estado.equiv = d.propuestas;
+      if (d.soloComparar) { pintarEquivSoloComparar(box, d, selBase ? selBase.value : ''); return; }
       if (d.matchPor === 'sku') { box.innerHTML = '<p class="err">Para guardar equivalencias, en la regla poné “Vincular por: Código del proveedor”.</p>'; return; }
       if (!d.propuestas.length) { box.innerHTML = '<p class="ok-msg">Todas las filas de la lista ya están vinculadas con un producto. No hay nada que emparejar.</p>'; return; }
       box.innerHTML = '<div style="font-weight:700">' + d.sinVincular + ' filas de la lista sin producto vinculado</div>' +
@@ -349,6 +373,24 @@
         '<div style="margin-top:10px"><button type="button" class="btn" id="pimpBtnEq" onclick="pimpEquivalenciasGuardar()">Guardar equivalencias tildadas</button></div>';
     } catch (e) { box.innerHTML = ''; err.textContent = e.message; }
   };
+  // Proveedor "solo para comparar": se parte de tus productos y se busca su par en la lista del proveedor (nombre + medida).
+  async function opcionesBase(sel) {
+    var r = await fetch('/api/proveedores', { headers: headersAuthJson() });
+    var lst = await r.json().catch(function () { return []; });
+    return '<option value="">Todos mis productos</option>' + (Array.isArray(lst) ? lst : []).filter(function (p) { return String(p._id) !== String(estado.id); }).map(function (p) { return '<option value="' + p._id + '"' + (String(p._id) === String(sel) ? ' selected' : '') + '>Solo productos de ' + E(p.nombreFantasia || p.razonSocial || '') + '</option>'; }).join('');
+  }
+  async function pintarEquivSoloComparar(box, d, base) {
+    var ops0 = await opcionesBase(base);
+    var cab = '<div class="row" style="align-items:flex-end;margin-bottom:8px"><div style="width:320px"><label>Buscar pares para</label><select id="pimpEqBase">' + ops0 + '</select></div><button type="button" class="btn secondary" onclick="pimpEquivalencias()">Buscar de nuevo</button></div>' +
+      '<div class="muted" style="font-size:12px;margin-bottom:6px">Se buscaron <b>' + d.productosBuscados + '</b> productos tuyos que todavía no tienen código de este proveedor. Se encontró par posible para <b>' + d.sinVincular + '</b> filas de su lista (' + d.seguros + ' muy parecidas, ya tildadas). ' + d.productosSinPar + ' productos tuyos no tienen nada parecido y ' + d.filasIgnoradas + ' artículos del proveedor no se parecen a nada tuyo: se ignoran. La medida (ej. 60x60) tiene que coincidir. Revisá y corregí antes de guardar: lo que guardes queda fijo para las próximas actualizaciones.</div>';
+    if (!d.propuestas.length) { box.innerHTML = cab + '<p class="ok-msg">No quedan pares para emparejar.</p>'; return; }
+    box.innerHTML = cab + '<div style="overflow:auto;max-height:460px"><table><thead><tr><th></th><th>En la lista del proveedor</th><th>Producto tuyo</th></tr></thead><tbody>' +
+      d.propuestas.map(function (p, i) {
+        var ops = '<option value="">— ninguno —</option>' + p.candidatos.map(function (c, j) { return '<option value="' + c.productoId + '"' + (j === 0 && p.seguro ? ' selected' : '') + '>' + E((c.sku ? c.sku + ' · ' : '') + c.nombre) + ' (' + c.parecido + '%)</option>'; }).join('');
+        return '<tr><td><input type="checkbox" class="eq-chk" data-i="' + i + '" style="width:auto"' + (p.seguro ? ' checked' : '') + '></td><td><b>' + E(p.codigo) + '</b><div style="font-size:12px">' + E(p.nombre) + '</div>' + (p.precio != null ? '<div class="muted" style="font-size:11px">lista ' + num(p.precio) + '</div>' : '') + '</td><td><select class="eq-sel" data-i="' + i + '" style="min-width:260px" onchange="this.closest(\'tr\').querySelector(\'.eq-chk\').checked=!!this.value">' + ops + '</select></td></tr>';
+      }).join('') + '</tbody></table></div>' + (d.hayMas ? '<div class="muted" style="font-size:12px">Se muestran las primeras 1500; guardá y repetí para el resto.</div>' : '') +
+      '<div style="margin-top:10px"><button type="button" class="btn" id="pimpBtnEq" onclick="pimpEquivalenciasGuardar()">Guardar pares tildados</button></div>';
+  }
   window.pimpEquivalenciasGuardar = async function () {
     var err = document.getElementById('pimpErr'), box = document.getElementById('pimpEquiv');
     var pares = [];
