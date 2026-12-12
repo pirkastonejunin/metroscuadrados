@@ -932,7 +932,7 @@ router.post('/:id/aplicar', authAdmin, async (req, res) => {
 // ---- Portal del proveedor (usuario y clave cifrados; la clave nunca vuelve al navegador)
 // ---- Equivalencias por descripción (una sola vez): si el proveedor cambió sus códigos, se busca para cada fila de su
 // lista el producto nuestro que más se le parece por nombre, y al confirmar se guarda el código nuevo como "código del proveedor".
-const { tokensNombre, parecidoConMedida: parecido } = require('./similitud');
+const { tokensNombre, parecidoConMedida: parecido, tokensProveedor, parecidoProveedor } = require('./similitud');
 // Rehacer la base de un proveedor: desactiva (no borra) sus productos para volver a crearlos desde su lista.
 // Se conservan ventas, compras y stock históricos. Reversible: /reactivar-productos.
 function filtroProductosDeProveedor(prov, req) {
@@ -1044,17 +1044,17 @@ async function equivalenciasSoloComparar(db, req, prov, filas, proveedorBaseId) 
   const yaUsados = new Set((await db.collection('productos_catalogo').find(Object.assign({ 'codigosProveedor.proveedorId': prov._id }, filtroOrg(req))).project({ codigosProveedor: 1 }).toArray())
     .map(p => codigoClave((codProv.entradaDe(p, prov._id) || {}).codigo)));
   const vistos = new Set(), libres = [];
-  for (const f of filas) { const k = codigoClave(f.codigo); if (!k || vistos.has(k) || yaUsados.has(k)) continue; vistos.add(k); libres.push({ f, t: tokensNombre(f.nombre) }); }
+  for (const f of filas) { const k = codigoClave(f.codigo); if (!k || vistos.has(k) || yaUsados.has(k)) continue; vistos.add(k); libres.push({ f, t: tokensProveedor(f.nombre) }); }
   // índice palabra → filas, para no comparar cada producto contra miles de filas
   const indice = new Map();
   libres.forEach((x, i) => x.t.forEach(w => { if (!indice.has(w)) indice.set(w, []); indice.get(w).push(i); }));
   const porFila = new Map(); // i → [{ p, s }]
   let sinPar = 0;
   for (const p of productos) {
-    const tp = tokensNombre(p.nombre);
+    const tp = tokensProveedor(p.nombre);
     const raras = tp.filter(w => indice.has(w)).sort((a, b) => indice.get(a).length - indice.get(b).length).slice(0, 4);
     const posibles = new Set(); raras.forEach(w => indice.get(w).forEach(i => posibles.add(i)));
-    const tops = [...posibles].map(i => ({ i, s: parecido(libres[i].t, tp) })).filter(x => x.s >= 0.45).sort((a, b) => b.s - a.s).slice(0, 3);
+    const tops = [...posibles].map(i => ({ i, s: parecidoProveedor(libres[i].t, tp) })).filter(x => x.s >= 0.5).sort((a, b) => b.s - a.s).slice(0, 3);
     if (!tops.length) { sinPar++; continue; }
     for (const x of tops) { if (!porFila.has(x.i)) porFila.set(x.i, []); porFila.get(x.i).push({ p, s: x.s }); }
   }
