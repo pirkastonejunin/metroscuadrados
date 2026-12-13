@@ -167,6 +167,7 @@ async function armarInformeVentas(req) {
         lineas.push({
           v, producto: it.nombre || (p && p.nombre) || 'Sin nombre', rubro: rub,
           importe: Number(v.total || 0) * parte * signo,
+          cantidad: Number(it.cantidad || 0) * (v.tipoComprobante === 'nota_credito' ? -1 : 1), unidad: (p && p.unidad) || it.unidad || '',
           m2: p && p.unidad === 'm2' ? Number(it.cantidad || 0) * (v.tipoComprobante === 'nota_credito' ? -1 : 1) : 0
         });
       });
@@ -186,13 +187,15 @@ async function armarInformeVentas(req) {
       const por = new Map();
       lineas.forEach(l => {
         const k = clave(l);
-        const g = por.get(k) || { nombre: k, ids: new Set(), m2: 0, importe: 0 };
+        const g = por.get(k) || { nombre: k, ids: new Set(), m2: 0, importe: 0, cantidad: 0, unidades: new Set() };
         if (l.v.tipoComprobante !== 'nota_credito') g.ids.add(String(l.v._id));
-        g.m2 += l.m2; g.importe += l.importe; por.set(k, g);
+        g.m2 += l.m2; g.importe += l.importe; g.cantidad += l.cantidad; if (l.unidad) g.unidades.add(l.unidad); por.set(k, g);
       });
       const totalImp = [...por.values()].reduce((a, g) => a + g.importe, 0);
       filas = [...por.values()].map(g => ({
         nombre: g.nombre, ventas: g.ids.size, m2: r2(g.m2), importe: r2(g.importe),
+        // Cantidad vendida (neta de notas de crédito); unidad solo si todas las líneas usan la misma (p. ej. el detalle por producto).
+        cantidad: r2(g.cantidad), unidad: g.unidades.size === 1 ? [...g.unidades][0] : '',
         ticket: g.ids.size ? r2(g.importe / g.ids.size) : 0, participacion: totalImp ? r2(g.importe / totalImp * 100) : 0
       })).sort((a, b) => b.importe - a.importe);
     }

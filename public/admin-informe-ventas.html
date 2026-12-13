@@ -54,6 +54,15 @@
   .vacio{padding:28px;text-align:center;color:var(--muted);}
   .tb-info{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--border);background:var(--card);color:var(--muted);font-size:12px;font-weight:800;cursor:help;}
   @media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr));} .tabla{overflow-x:auto;}}
+  /* Pop-up de detalle de un rubro (13/12/2026, pedido de Mato) */
+  .modal-fondo{position:fixed;inset:0;background:rgba(17,20,24,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:1000;}
+  .modal{background:var(--card);color:var(--text);border-radius:16px;box-shadow:0 20px 50px -10px rgba(0,0,0,.35);width:min(900px,100%);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;}
+  .modal-cab{display:flex;align-items:flex-start;gap:12px;padding:16px 18px 10px;border-bottom:1px solid var(--border);}
+  .modal-cab h3{margin:0;font-size:18px;font-weight:800;} .modal-cab .x{margin-left:auto;border:0;background:transparent;color:var(--muted);font-size:22px;line-height:1;cursor:pointer;padding:2px 6px;}
+  .modal-kpis{display:flex;flex-wrap:wrap;gap:18px;padding:10px 18px;border-bottom:1px solid var(--border);font-size:13px;} .modal-kpis b{font-size:16px;display:block;}
+  .modal-bar{display:flex;align-items:center;gap:8px;padding:10px 18px;}
+  .modal-cuerpo{overflow:auto;flex:1;} .modal-cuerpo.tabla{border:0;border-radius:0;box-shadow:none;}
+  .modal-cuerpo thead th{position:sticky;top:0;background:var(--card);}
 </style>
 </head>
 <body>
@@ -111,6 +120,18 @@
     </div>
     <div class="tabla"><table><thead id="tHead"></thead><tbody id="tBody"></tbody><tfoot id="tFoot"></tfoot></table></div>
   </main>
+</div>
+
+<div id="modalRubro" class="modal-fondo hidden" onclick="if(event.target===this)cerrarDetalle()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mdTitulo">
+    <div class="modal-cab"><div><h3 id="mdTitulo"></h3><div class="muted" id="mdSub"></div></div><button class="x" onclick="cerrarDetalle()" aria-label="Cerrar" title="Cerrar">×</button></div>
+    <div class="modal-kpis" id="mdKpis"></div>
+    <div class="modal-bar">
+      <div class="seg" id="mdSeg"><button data-v="producto" class="on">Productos</button><button data-v="comprobante">Comprobantes</button></div>
+      <button data-iconizado="1" class="btn secondary" style="margin-left:auto" onclick="verRubroEnInforme()" title="Filtrar el informe por este rubro">Ver en el informe</button>
+    </div>
+    <div class="modal-cuerpo tabla"><table><thead id="mdHead"></thead><tbody id="mdBody"></tbody><tfoot id="mdFoot"></tfoot></table></div>
+  </div>
 </div>
 
 <script>
@@ -214,17 +235,64 @@ async function cargar(){
   } else {
     const max = Math.max(1, ...d.filas.map(f => Math.abs(f.importe)));
     $('tHead').innerHTML = '<tr><th>' + TITULO[d.agrupar] + '</th><th class="n" title="Cantidad de ventas. Las notas de crédito no cuentan como venta.">Ventas</th><th class="n" title="Metros cuadrados vendidos (solo productos que se venden por m2), netos de notas de crédito.">m2</th><th class="n" title="Importe dividido cantidad de ventas.">Venta promedio</th><th class="n" title="Parte del total vendido en el período.">% del total</th><th class="n" title="Total con IVA y descuentos, en pesos, neto de notas de crédito.">Importe</th></tr>';
-    $('tBody').innerHTML = d.filas.map((f, i) => '<tr class="clic" data-i="' + i + '" title="Ver los comprobantes de ' + escapeHtml(f.nombre) + '"><td>' + escapeHtml(f.nombre) + '</td><td class="n">' + f.ventas + '</td><td class="n">' + (f.m2 ? num(f.m2) : '') + '</td><td class="n">' + pesos(f.ticket) + '</td><td class="n">' + num(f.participacion) + ' %</td><td class="n"><div class="barra-imp"><div class="pista"><div style="width:' + Math.max(0, f.importe) / max * 100 + '%"></div></div>' + pesos(f.importe) + '</div></td></tr>').join('');
+    $('tBody').innerHTML = d.filas.map((f, i) => '<tr class="clic" data-i="' + i + '" title="' + (d.agrupar === 'rubro' ? 'Ver el detalle de ' : 'Ver los comprobantes de ') + escapeHtml(f.nombre) + '"><td>' + escapeHtml(f.nombre) + '</td><td class="n">' + f.ventas + '</td><td class="n">' + (f.m2 ? num(f.m2) : '') + '</td><td class="n">' + pesos(f.ticket) + '</td><td class="n">' + num(f.participacion) + ' %</td><td class="n"><div class="barra-imp"><div class="pista"><div style="width:' + Math.max(0, f.importe) / max * 100 + '%"></div></div>' + pesos(f.importe) + '</div></td></tr>').join('');
     $('tFoot').innerHTML = '<tr><td>Total</td><td class="n">' + T.ventas + '</td><td class="n">' + num(T.m2) + '</td><td class="n">' + pesos(T.ticket) + '</td><td class="n">100 %</td><td class="n">' + pesos(T.importe) + '</td></tr>';
     $('tBody').onclick = e => {
       const tr = e.target.closest('tr.clic'); if (!tr) return;
       const f = d.filas[+tr.dataset.i];
       if (d.agrupar === 'cliente') $('fCliente').value = f.nombre;
       else if (d.agrupar === 'vendedor') $('fVendedor').value = f.nombre;
-      else if (d.agrupar === 'rubro') $('fRubro').value = f.nombre;
+      else if (d.agrupar === 'rubro') return abrirDetalle(f.nombre);
       else { const p = PRODUCTOS.find(x => x.nombre === f.nombre); if (p) $('fProducto').value = p.etiqueta; else return; }
       AGRUPAR = 'comprobante'; [...document.querySelectorAll('#seg button')].forEach(x => x.classList.toggle('on', x.dataset.a === 'comprobante')); cargar();
     };
+  }
+}
+
+// ---- Detalle de un rubro en pop-up (13/12/2026, pedido de Mato): al hacer clic en un rubro se abre el detalle
+// (productos vendidos con cantidades e importes, o los comprobantes) con los mismos filtros del informe.
+let MD_RUBRO = '', MD_VISTA = 'producto';
+const fmtFecha = s => { const [y,m,dd] = String(s).split('-'); return dd + '/' + m + '/' + y; };
+function abrirDetalle(rubro){
+  MD_RUBRO = rubro; MD_VISTA = 'producto';
+  [...document.querySelectorAll('#mdSeg button')].forEach(x => x.classList.toggle('on', x.dataset.v === 'producto'));
+  $('mdTitulo').textContent = rubro;
+  $('mdSub').textContent = 'Del ' + fmtFecha($('fDesde').value) + ' al ' + fmtFecha($('fHasta').value);
+  $('mdKpis').innerHTML = ''; $('modalRubro').classList.remove('hidden'); document.body.style.overflow = 'hidden';
+  cargarDetalle();
+}
+function cerrarDetalle(){ $('modalRubro').classList.add('hidden'); document.body.style.overflow = ''; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('modalRubro').classList.contains('hidden')) cerrarDetalle(); });
+document.addEventListener('click', e => {
+  const b = e.target.closest('#mdSeg button'); if (!b) return;
+  MD_VISTA = b.dataset.v; [...document.querySelectorAll('#mdSeg button')].forEach(x => x.classList.toggle('on', x === b)); cargarDetalle();
+});
+function verRubroEnInforme(){
+  $('fRubro').value = MD_RUBRO; cerrarDetalle();
+  AGRUPAR = 'producto'; [...document.querySelectorAll('#seg button')].forEach(x => x.classList.toggle('on', x.dataset.a === 'producto')); cargar();
+}
+async function cargarDetalle(){
+  const rubro = MD_RUBRO, vista = MD_VISTA;
+  $('mdHead').innerHTML = ''; $('mdFoot').innerHTML = ''; $('mdBody').innerHTML = '<tr><td class="vacio">Cargando…</td></tr>';
+  let d;
+  try{
+    const r = await fetch(BASE + '/ventas?' + params({agrupar: vista, rubro}), {headers: headersAuth()});
+    d = await r.json(); if (!r.ok) throw new Error(d.error || ('Error ' + r.status));
+  }catch(e){ $('mdBody').innerHTML = '<tr><td class="vacio">No se pudo cargar: ' + escapeHtml(e.message) + '</td></tr>'; return; }
+  if (rubro !== MD_RUBRO || vista !== MD_VISTA) return;
+  const T = d.totales;
+  $('mdKpis').innerHTML = '<div><span class="muted">Vendido</span><b>' + pesos(T.importe) + '</b></div><div><span class="muted">Ventas</span><b>' + T.ventas.toLocaleString('es-AR') + '</b></div>'
+    + (T.m2 ? '<div><span class="muted">m2</span><b>' + num(T.m2) + '</b></div>' : '') + '<div><span class="muted">Venta promedio</span><b>' + (T.ventas ? pesos(T.ticket) : '—') + '</b></div>';
+  if (!d.filas.length) { $('mdBody').innerHTML = '<tr><td class="vacio">No hay ventas de este rubro con estos filtros.</td></tr>'; return; }
+  if (vista === 'comprobante') {
+    $('mdHead').innerHTML = '<tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th>Vendedor</th><th class="n">m2</th><th class="n" title="Parte del comprobante que corresponde a este rubro.">Importe</th></tr>';
+    $('mdBody').innerHTML = d.filas.map(f => '<tr><td>' + fmtFecha(f.fecha) + '</td><td>' + escapeHtml(f.comprobante) + '</td><td>' + escapeHtml(f.cliente) + '</td><td>' + escapeHtml(f.vendedor) + '</td><td class="n">' + (f.m2 ? num(f.m2) : '') + '</td><td class="n">' + pesos(f.importe) + '</td></tr>').join('');
+    $('mdFoot').innerHTML = '<tr><td colspan="4">Total · ' + d.filas.length + ' comprobante' + (d.filas.length === 1 ? '' : 's') + '</td><td class="n">' + num(T.m2) + '</td><td class="n">' + pesos(T.importe) + '</td></tr>';
+  } else {
+    const max = Math.max(1, ...d.filas.map(f => Math.abs(f.importe)));
+    $('mdHead').innerHTML = '<tr><th>Producto</th><th class="n" title="Cantidad vendida, neta de notas de crédito.">Cantidad</th><th class="n" title="Cantidad de ventas en las que aparece.">Ventas</th><th class="n" title="Parte del total del rubro.">% del rubro</th><th class="n">Importe</th></tr>';
+    $('mdBody').innerHTML = d.filas.map(f => '<tr><td>' + escapeHtml(f.nombre) + '</td><td class="n">' + num(f.cantidad) + (f.unidad ? ' <span class="muted">' + escapeHtml(f.unidad) + '</span>' : '') + '</td><td class="n">' + f.ventas + '</td><td class="n">' + num(f.participacion) + ' %</td><td class="n"><div class="barra-imp"><div class="pista"><div style="width:' + Math.max(0, f.importe) / max * 100 + '%"></div></div>' + pesos(f.importe) + '</div></td></tr>').join('');
+    $('mdFoot').innerHTML = '<tr><td>Total · ' + d.filas.length + ' producto' + (d.filas.length === 1 ? '' : 's') + '</td><td></td><td class="n">' + T.ventas + '</td><td class="n">100 %</td><td class="n">' + pesos(T.importe) + '</td></tr>';
   }
 }
 
