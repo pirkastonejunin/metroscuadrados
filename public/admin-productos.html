@@ -155,6 +155,7 @@
       </div>
     </div>
     <div class="card">
+      <div id="masivoBar"></div>
       <div style="overflow-x:auto">
       <table>
         <thead><tr id="productosHead"></tr></thead>
@@ -311,10 +312,12 @@ async function cargarRubros(){
   select.value = actual;
 }
 
+let marcasCache = [];
 async function cargarMarcas(){
   const r = await fetch(BASE + '/marcas', {headers: headersAuth()});
   if (!r.ok) return;
   const marcas = await r.json();
+  marcasCache = marcas;
   const select = document.getElementById('fMarca');
   const actual = select.value;
   select.innerHTML = '<option value="">Todas</option>' + marcas.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
@@ -655,6 +658,8 @@ async function cargarProductos(){
   if (pedido !== cargarPedido) return; // por si se disparó otro pedido mientras se leía el body
   productosCache = data.productos || [];
   productosTotal = data.total || 0;
+  const clave = JSON.stringify(filtroMasivo());
+  if (clave !== masivoFiltroClave) { masivoFiltroClave = clave; masivoSel.clear(); masivoTodos = false; }
   renderProductos();
   renderPagerProductos();
 }
@@ -741,12 +746,15 @@ function renderProductos(){
   const body = document.getElementById('productosBody');
   const visibles = columnasProductosVisibles();
   const columnas = COLUMNAS_PRODUCTOS_DISPONIBLES.filter(c => visibles.includes(c.key));
-  const totalCols = columnas.length + 3; // SKU, Producto y Acciones
+  const totalCols = columnas.length + 4; // casilla, SKU, Producto y Acciones
+  const todosPagina = productosCache.length && productosCache.every(p => masivoTodos || masivoSel.has(String(p._id)));
   document.getElementById('productosHead').innerHTML =
-    `<th>SKU</th><th>Producto</th>` + columnas.map(c => `<th>${escapeHtml(c.titulo)}</th>`).join('') + `<th></th>`;
+    `<th style="width:28px"><input type="checkbox" style="width:auto" title="Seleccionar esta página" ${todosPagina?'checked':''} onchange="masivoTildarPagina(this.checked)"></th><th>SKU</th><th>Producto</th>` + columnas.map(c => `<th>${escapeHtml(c.titulo)}</th>`).join('') + `<th></th>`;
+  renderMasivoBar();
   if (!productosCache.length) { body.innerHTML = `<tr><td colspan="${totalCols}" class="muted">No hay productos todavía.</td></tr>`; return; }
   body.innerHTML = productosCache.map(p => `
     <tr>
+      <td><input type="checkbox" style="width:auto" ${masivoTodos || masivoSel.has(String(p._id)) ? 'checked' : ''} onchange="masivoTildar('${p._id}', this.checked)"></td>
       <td><strong>${escapeHtml(p.sku)}</strong></td>
       <td>${escapeHtml(p.nombre)}${p.descripcion ? `<div class="muted">${escapeHtml(p.descripcion)}</div>` : ''}</td>
       ${columnas.map(c => c.render(p)).join('')}
@@ -756,6 +764,248 @@ function renderProductos(){
       </td>
     </tr>
   `).join('');
+}
+
+// -------------------------------------------------------------------
+// Edición masiva (13/12/2026, pedido de Matias): tildar productos (o todos
+// los del filtro) y cambiarles rubro, precio, etc. de una sola vez.
+// -------------------------------------------------------------------
+const masivoSel = new Set();
+let masivoTodos = false;       // true = todos los productos del filtro actual (no solo los tildados)
+let masivoFiltroClave = '';
+function filtroMasivo(){
+  const f = {};
+  const q = document.getElementById('fBusqueda').value.trim(); if (q) f.q = q;
+  ['rubro:fRubro', 'marca:fMarca', 'proveedorId:fProveedor'].forEach(x => { const [k, id] = x.split(':'); const v = document.getElementById(id).value; if (v) f[k] = v; });
+  if (document.getElementById('fInactivos').checked) f.incluirInactivos = '1';
+  return f;
+}
+function masivoCantidad(){ return masivoTodos ? productosTotal : masivoSel.size; }
+function masivoTildar(id, si){
+  if (masivoTodos) { masivoTodos = false; productosCache.forEach(p => masivoSel.add(String(p._id))); }
+  if (si) masivoSel.add(String(id)); else masivoSel.delete(String(id));
+  renderProductos();
+}
+function masivoTildarPagina(si){
+  if (!si) { masivoTodos = false; masivoSel.clear(); }
+  else productosCache.forEach(p => masivoSel.add(String(p._id)));
+  renderProductos();
+}
+function masivoTodosDelFiltro(){ masivoTodos = true; renderProductos(); }
+function masivoLimpiar(){ masivoTodos = false; masivoSel.clear(); renderProductos(); }
+function renderMasivoBar(){
+  const el = document.getElementById('masivoBar');
+  const n = masivoCantidad();
+  if (!n) { el.innerHTML = ''; return; }
+  const ofrecerTodos = !masivoTodos && productosTotal > masivoSel.size;
+  el.innerHTML = `
+    <div class="row" style="align-items:center;gap:10px;background:var(--accent-soft);border-radius:10px;padding:8px 12px;margin-bottom:10px">
+      <strong>${n} seleccionado${n===1?'':'s'}</strong>
+      ${ofrecerTodos ? `<button class="btn small secondary" onclick="masivoTodosDelFiltro()">Seleccionar los ${productosTotal} del filtro</button>` : ''}
+      <button class="btn small" onclick="abrirMasivo()">✏️ Editar en lote</button>
+      <button class="btn small secondary" onclick="masivoLimpiar()">Quitar selección</button>
+    </div>`;
+}
+function masivoSelectHtml(id, opciones, onchange){
+  return `<select id="${id}" ${onchange ? `onchange="${onchange}"` : ''}><option value="">— sin cambios —</option>${opciones}</select>`;
+}
+function masivoNumeroHtml(clave){
+  return `
+    <div class="row" style="gap:6px;flex-wrap:nowrap">
+      <select id="mz${clave}Modo" style="flex:1.3" onchange="masivoNumeroCambio('${clave}')">
+        <option value="">— sin cambios —</option>
+        <option value="sube">Aumentar %</option>
+        <option value="baja">Bajar %</option>
+        <option value="fijo">Fijar valor $</option>
+      </select>
+      <input id="mz${clave}Valor" type="number" step="0.01" min="0" style="flex:1" class="hidden" placeholder="0">
+      <select id="mz${clave}Redondeo" style="flex:1" class="hidden" title="Redondeo">
+        <option value="0">Sin redondear</option><option value="1">a $1</option><option value="10">a $10</option><option value="100">a $100</option><option value="1000">a $1000</option>
+      </select>
+    </div>`;
+}
+function masivoNumeroCambio(clave){
+  const modo = document.getElementById('mz' + clave + 'Modo').value;
+  document.getElementById('mz' + clave + 'Valor').classList.toggle('hidden', !modo);
+  document.getElementById('mz' + clave + 'Redondeo').classList.toggle('hidden', !modo);
+  if (clave === 'Precio') document.getElementById('mzTnFila').classList.toggle('hidden', !modo);
+}
+function masivoRubroCambio(){
+  const rubro = document.getElementById('mzRubro').value;
+  const ref = rubro && rubro !== '__vacio__' ? rubro : (rubro ? '' : document.getElementById('fRubro').value);
+  const sel = document.getElementById('mzSubrubro');
+  const subs = subrubrosBaseCache.filter(s => s.activo !== false && s.rubroNombre === ref);
+  sel.disabled = !ref;
+  sel.innerHTML = `<option value="">${ref ? '— sin cambios —' : 'Elegí un rubro'}</option>` + (ref ? `<option value="__vacio__">(sin subrubro)</option>` + subs.map(s => `<option value="${escapeHtml(s.nombre)}">${escapeHtml(s.nombre)}</option>`).join('') : '');
+}
+function abrirMasivo(){
+  const n = masivoCantidad();
+  const rubros = rubrosBaseCache.filter(r => r.activo !== false).map(r => `<option value="${escapeHtml(r.nombre)}">${escapeHtml(r.nombre)}</option>`).join('');
+  const provs = proveedoresCache.map(p => `<option value="${p._id}">${escapeHtml(p.razonSocial || p.nombreFantasia || '(sin nombre)')}</option>`).join('');
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg">
+      <div class="modal" style="max-width:560px">
+        <span class="close-x" onclick="cerrarModal()">✕</span>
+        <h2>Editar ${n} producto${n===1?'':'s'}</h2>
+        <p class="muted" style="margin-top:-6px">Solo cambia lo que elijas.</p>
+        <div id="mzForm">
+          <div class="grid2">
+            <div><label>Rubro</label>${masivoSelectHtml('mzRubro', '<option value="__vacio__">(sin rubro)</option>' + rubros, 'masivoRubroCambio()')}</div>
+            <div><label>Subrubro</label><select id="mzSubrubro"></select></div>
+            <div><label>Precio de venta</label>${masivoNumeroHtml('Precio')}</div>
+            <div><label>Costo</label>${masivoNumeroHtml('Costo')}</div>
+            <div><label>Marca</label><input id="mzMarca" list="mzMarcas" placeholder="— sin cambios —"><datalist id="mzMarcas">${marcasCache.map(m => `<option value="${escapeHtml(m)}">`).join('')}</datalist></div>
+            <div><label>Proveedor</label>${masivoSelectHtml('mzProveedor', '<option value="__vacio__">(sin proveedor)</option>' + provs)}</div>
+            <div><label>Estado</label>${masivoSelectHtml('mzActivo', '<option value="1">Activo</option><option value="0">Inactivo</option>')}</div>
+            <div><label>% IVA</label>${masivoSelectHtml('mzIva', '<option value="21">21</option><option value="10.5">10,5</option><option value="27">27</option><option value="0">0</option>')}</div>
+            <div><label>Disponible para</label>${masivoSelectHtml('mzDisponible', DISPONIBLE_PARA.map(d => `<option value="${d.v}">${d.l}</option>`).join(''))}</div>
+            <div><label>Moneda del costo</label>${masivoSelectHtml('mzMoneda', MONEDAS.map(d => `<option value="${d.v}">${d.l}</option>`).join(''))}</div>
+          </div>
+          <label id="mzTnFila" class="hidden" style="display:flex;align-items:center;gap:6px;font-weight:600;color:var(--text);margin-top:10px">
+            <input type="checkbox" id="mzTn" style="width:auto" checked> Enviar los precios nuevos a Tiendanube
+          </label>
+          <div class="err" id="mzErr"></div>
+          <div class="row" style="justify-content:space-between;margin-top:12px">
+            <button class="btn secondary small" onclick="abrirHistorialMasivo()">🕘 Últimos cambios</button>
+            <button class="btn" onclick="revisarMasivo()">Revisar</button>
+          </div>
+        </div>
+        <div id="mzConfirmar"></div>
+      </div>
+    </div>`;
+  masivoRubroCambio();
+}
+function leerCambiosMasivoForm(){
+  const c = {};
+  const v = id => document.getElementById(id).value;
+  if (v('mzRubro')) c.rubro = v('mzRubro') === '__vacio__' ? '' : v('mzRubro');
+  if (v('mzSubrubro')) c.subrubro = v('mzSubrubro') === '__vacio__' ? '' : v('mzSubrubro');
+  const marca = v('mzMarca').trim(); if (marca) c.marca = marca;
+  if (v('mzProveedor')) {
+    if (v('mzProveedor') === '__vacio__') c.proveedorId = null;
+    else { const pr = proveedoresCache.find(p => String(p._id) === v('mzProveedor')) || {}; c.proveedorId = v('mzProveedor'); c.proveedorNombre = pr.razonSocial || pr.nombreFantasia || ''; }
+  }
+  if (v('mzActivo')) c.activo = v('mzActivo') === '1';
+  if (v('mzIva')) c.porcentajeIva = Number(v('mzIva'));
+  if (v('mzDisponible')) c.disponiblePara = v('mzDisponible');
+  if (v('mzMoneda')) c.moneda = v('mzMoneda');
+  for (const [clave, campo] of [['Precio', 'precio'], ['Costo', 'costo']]) {
+    const modo = v('mz' + clave + 'Modo');
+    if (!modo) continue;
+    const valor = Number(v('mz' + clave + 'Valor'));
+    if (v('mz' + clave + 'Valor') === '' || !Number.isFinite(valor) || valor < 0) throw new Error('Poné un valor para ' + campo + '.');
+    if (modo === 'baja' && valor >= 100) throw new Error('El descuento tiene que ser menor a 100%.');
+    c[campo] = { modo: modo === 'fijo' ? 'fijo' : 'porcentaje', valor: modo === 'baja' ? -valor : valor, redondeo: Number(v('mz' + clave + 'Redondeo')) || 0 };
+  }
+  if (!Object.keys(c).length) throw new Error('Elegí al menos un cambio.');
+  return c;
+}
+function cuerpoMasivo(cambios, simular){
+  const b = { cambios, simular };
+  if (masivoTodos) b.filtro = filtroMasivo(); else b.ids = [...masivoSel];
+  if (!simular && cambios.precio) b.tiendanube = document.getElementById('mzTn').checked;
+  return b;
+}
+const MASIVO_ETIQUETAS = { rubro: 'Rubro', subrubro: 'Subrubro', marca: 'Marca', proveedor: 'Proveedor', proveedorId: null, activo: 'Estado', porcentajeIva: 'IVA', disponiblePara: 'Disponible', moneda: 'Moneda', precio: 'Precio', costo: 'Costo', unidadesPorBulto: 'Bulto', stockeable: 'Stockeable' };
+function masivoValorTxt(k, v){
+  if (k === 'precio' || k === 'costo') return money(v);
+  if (k === 'activo') return v === false ? 'Inactivo' : 'Activo';
+  return v == null || v === '' ? '—' : escapeHtml(v);
+}
+let masivoCambiosPendientes = null;
+async function revisarMasivo(){
+  const errEl = document.getElementById('mzErr'); errEl.textContent = '';
+  let cambios;
+  try { cambios = leerCambiosMasivoForm(); } catch (e) { errEl.textContent = e.message; return; }
+  try{
+    const r = await fetch(BASE + '/masivo', {method:'POST', headers: headersAuthJson(), body: JSON.stringify(cuerpoMasivo(cambios, true))});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Error');
+    masivoCambiosPendientes = cambios;
+    document.getElementById('mzForm').classList.add('hidden');
+    const filas = (d.ejemplo || []).map(e => `<tr><td><strong>${escapeHtml(e.sku||'')}</strong><div class="muted">${escapeHtml(e.nombre||'')}</div></td><td>${Object.keys(e.despues).filter(k => MASIVO_ETIQUETAS[k] !== null).map(k => `<div><span class="muted">${MASIVO_ETIQUETAS[k] || k}:</span> ${masivoValorTxt(k, e.antes[k])} → <strong>${masivoValorTxt(k, e.despues[k])}</strong></div>`).join('')}</td></tr>`).join('');
+    document.getElementById('mzConfirmar').innerHTML = d.cambian ? `
+      <p style="font-size:15px">Van a cambiar <strong>${d.cambian}</strong> producto${d.cambian===1?'':'s'}${d.total > d.cambian ? ` <span class="muted">(${d.total - d.cambian} ya estaban así)</span>` : ''}.</p>
+      ${d.sinPrecioBase ? `<p class="muted">${d.sinPrecioBase} sin precio cargado: el % no se les aplica.</p>` : ''}
+      ${filas ? `<table style="font-size:12px"><tbody>${filas}</tbody></table>${d.cambian > (d.ejemplo||[]).length ? '<p class="muted">Ejemplo de los primeros.</p>' : ''}` : ''}
+      <div class="row" style="justify-content:space-between;margin-top:12px">
+        <button class="btn secondary" onclick="volverMasivo()">← Volver</button>
+        <button class="btn" id="mzAplicarBtn" onclick="aplicarMasivo()">Aplicar a ${d.cambian}</button>
+      </div>` : `
+      <p>No hay nada para cambiar: ${d.total ? 'esos productos ya tienen esos valores.' : 'no hay productos en la selección.'}</p>
+      <button class="btn secondary" onclick="volverMasivo()">← Volver</button>`;
+  }catch(e){ errEl.textContent = e.message; }
+}
+function volverMasivo(){
+  document.getElementById('mzConfirmar').innerHTML = '';
+  document.getElementById('mzForm').classList.remove('hidden');
+}
+async function aplicarMasivo(){
+  const btn = document.getElementById('mzAplicarBtn'); btn.disabled = true; btn.textContent = 'Aplicando...';
+  try{
+    const r = await fetch(BASE + '/masivo', {method:'POST', headers: headersAuthJson(), body: JSON.stringify(cuerpoMasivo(masivoCambiosPendientes, false))});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Error');
+    const tn = d.tiendanube;
+    document.getElementById('mzConfirmar').innerHTML = `
+      <p class="ok-msg" style="font-size:15px">✓ Listo: ${d.cambian} producto${d.cambian===1?'':'s'} actualizado${d.cambian===1?'':'s'}.</p>
+      ${tn ? (tn.error ? `<p class="err">Tiendanube: ${escapeHtml(tn.error)}</p>` : (tn.total ? `<p class="muted">Enviando ${tn.total} precio${tn.total===1?'':'s'} a Tiendanube en segundo plano.</p>` : '')) : ''}
+      <div class="row" style="justify-content:space-between;margin-top:12px">
+        ${d.loteId ? `<button class="btn secondary" onclick="deshacerMasivo('${d.loteId}', this)">↩ Deshacer</button>` : '<span></span>'}
+        <button class="btn" onclick="cerrarModal()">Cerrar</button>
+      </div>`;
+    masivoLimpiar();
+    await Promise.all([cargarRubros(), cargarMarcas()]);
+    await cargarProductos();
+  }catch(e){
+    btn.disabled = false; btn.textContent = 'Aplicar';
+    document.getElementById('mzConfirmar').insertAdjacentHTML('beforeend', `<p class="err">${escapeHtml(e.message)}</p>`);
+  }
+}
+async function deshacerMasivo(id, btn){
+  if (btn) { btn.disabled = true; btn.textContent = 'Deshaciendo...'; }
+  try{
+    const r = await fetch(BASE + '/masivo/' + id + '/deshacer', {method:'POST', headers: headersAuthJson()});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Error');
+    if (btn) { btn.textContent = `✓ Deshecho (${d.restaurados})`; }
+    await Promise.all([cargarRubros(), cargarMarcas()]);
+    await cargarProductos();
+    if (document.getElementById('mzHistorial')) abrirHistorialMasivo();
+  }catch(e){
+    if (btn) { btn.disabled = false; btn.textContent = '↩ Deshacer'; }
+    alert(e.message);
+  }
+}
+function masivoResumenCambios(c){
+  c = c || {};
+  const partes = [];
+  const num = (x, nom) => x && partes.push(nom + ' ' + (x.modo === 'fijo' ? '= $' + x.valor : (x.valor >= 0 ? '+' : '') + x.valor + '%'));
+  num(c.precio, 'Precio'); num(c.costo, 'Costo');
+  if (c.rubro !== undefined) partes.push('Rubro: ' + (c.rubro || '(ninguno)'));
+  if (c.subrubro !== undefined) partes.push('Subrubro: ' + (c.subrubro || '(ninguno)'));
+  if (c.marca !== undefined) partes.push('Marca: ' + c.marca);
+  if (c.proveedorId !== undefined) partes.push('Proveedor: ' + (c.proveedorNombre || '(ninguno)'));
+  if (c.activo !== undefined) partes.push(c.activo ? 'Activar' : 'Desactivar');
+  if (c.porcentajeIva !== undefined) partes.push('IVA ' + c.porcentajeIva + '%');
+  if (c.disponiblePara !== undefined) partes.push('Disponible: ' + c.disponiblePara);
+  if (c.moneda !== undefined) partes.push('Moneda: ' + c.moneda);
+  return partes.join(' · ');
+}
+async function abrirHistorialMasivo(){
+  const root = document.getElementById('modalRoot');
+  root.innerHTML = `<div class="modal-bg"><div class="modal" style="max-width:600px"><span class="close-x" onclick="cerrarModal()">✕</span><h2>Últimos cambios en lote</h2><div id="mzHistorial" class="muted">Cargando...</div></div></div>`;
+  try{
+    const r = await fetch(BASE + '/masivo/historial', {headers: headersAuth()});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Error');
+    document.getElementById('mzHistorial').innerHTML = d.length ? `<table><tbody>${d.map(l => `
+      <tr>
+        <td class="muted" style="white-space:nowrap">${new Date(l.creadoEn).toLocaleString('es-AR', {dateStyle:'short', timeStyle:'short'})}${l.usuario ? '<div>' + escapeHtml(l.usuario) + '</div>' : ''}</td>
+        <td style="color:var(--text)">${escapeHtml(masivoResumenCambios(l.cambios))}<div class="muted">${l.cantidad} producto${l.cantidad===1?'':'s'}</div></td>
+        <td style="text-align:right">${l.deshecho ? '<span class="muted">Deshecho</span>' : `<button class="btn small secondary" onclick="deshacerMasivo('${l._id}', this)">↩ Deshacer</button>`}</td>
+      </tr>`).join('')}</tbody></table>` : 'Todavía no hay cambios en lote.';
+  }catch(e){ document.getElementById('mzHistorial').innerHTML = `<span class="err">${escapeHtml(e.message)}</span>`; }
 }
 
 const UNIDADES = [

@@ -1745,23 +1745,24 @@ const CAMPOS_PRODUCTOS_PERMITIDOS = [
   'cantidadMinima', 'stockIdeal', 'rubro', 'marca', 'moneda', 'costo',
   'precio', 'preciosPorLista', 'stockeable', 'aceptaStockNegativo'
 ];
-router.get('/', authAdmin, async (req, res) => {
-  try {
-    const soloActivos = req.query.incluirInactivos !== '1';
+// Filtro de la grilla de Productos (búsqueda, rubro, marca, proveedor, inactivos, ids). Lo usan el listado y la edición masiva.
+function armarMatchProductos(req, src) {
+    src = src || {};
+    const soloActivos = String(src.incluirInactivos) !== '1' && src.incluirInactivos !== true;
     const match = Object.assign({}, filtroOrg(req));
     if (soloActivos) match.activo = { $ne: false };
-    if (req.query.rubro) match.rubro = req.query.rubro;
+    if (src.rubro) match.rubro = src.rubro === '__sin__' ? { $in: [null, ''] } : String(src.rubro);
     // Subrubro (7/10/2026, pestaña Rubros y subrubros de Productos): '__sin__' = productos sin subrubro.
-    if (req.query.subrubro) match.subrubro = req.query.subrubro === '__sin__' ? { $in: [null, ''] } : req.query.subrubro;
-    if (req.query.marca) match.marca = req.query.marca;
-    if (req.query.proveedorId) {
-      const pid = toObjectId(req.query.proveedorId);
+    if (src.subrubro) match.subrubro = src.subrubro === '__sin__' ? { $in: [null, ''] } : String(src.subrubro);
+    if (src.marca) match.marca = src.marca === '__sin__' ? { $in: [null, ''] } : String(src.marca);
+    if (src.proveedorId) {
+      const pid = toObjectId(src.proveedorId);
       if (pid) match.proveedorId = pid;
     }
-    if (req.query.q) {
+    if (src.q) {
       // Varias palabras = todas deben aparecer en sku o nombre (3/10/2026,
       // buscadores de productos de Stock/Ventas/etc. que ya no bajan el catálogo).
-      const palabras = String(req.query.q).trim().split(/\s+/).filter(Boolean).slice(0, 6);
+      const palabras = String(src.q).trim().split(/\s+/).filter(Boolean).slice(0, 6);
       if (palabras.length) {
         match.$and = palabras.map(w => {
           const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
@@ -1769,6 +1770,11 @@ router.get('/', authAdmin, async (req, res) => {
         });
       }
     }
+    return match;
+}
+router.get('/', authAdmin, async (req, res) => {
+  try {
+    const match = armarMatchProductos(req, req.query);
     if (req.query.ids) {
       const ids = String(req.query.ids).split(',').map(x => toObjectId(x.trim())).filter(Boolean).slice(0, 200);
       match._id = { $in: ids };
@@ -2246,6 +2252,207 @@ router.post('/consolidar-sku', authAdmin, async (req, res) => {
       return { fusionados, revisionManual, detalle };
     });
     res.json(resultado);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// -----------------------------------------------------------------------
+// Edición masiva (13/12/2026, pedido de Matias: "elijo un filtro, selecciono y poder cambiar rubro, precio, etc.").
+// POST /masivo { ids:[...] | filtro:{q,rubro,marca,proveedorId,incluirInactivos}, cambios:{...}, simular, tiendanube }
+//   - simular:true solo cuenta cuántos cambian y devuelve un ejemplo (para la confirmación).
+//   - Precio/costo: { modo:'fijo'|'porcentaje', valor, redondeo } — el precio es el de Consumidor Final, así que también se
+//     actualiza su ajuste en la lista predeterminada (igual que la ficha de la lista).
+//   - Cada aplicación guarda los valores anteriores en productos_cambios_masivos para poder deshacerla.
+// El catálogo es compartido entre sucursales: se opera sobre la sucursal de operación (o la matriz), igual que las listas.
+// -----------------------------------------------------------------------
+const CAMPOS_MASIVO_TEXTO = ['rubro', 'subrubro', 'marca'];
+const LIMITE_MASIVO = 25000;
+function leerCambioNumero(c, etiqueta) {
+  if (!c || c.modo == null || c.valor === '' || c.valor == null) return null;
+  const modo = c.modo === 'porcentaje' ? 'porcentaje' : 'fijo';
+  const valor = Number(c.valor);
+  if (!Number.isFinite(valor)) throw err(400, `${etiqueta}: valor inválido`);
+  if (modo === 'fijo' && valor < 0) throw err(400, `${etiqueta}: no puede ser negativo`);
+  if (modo === 'porcentaje' && valor <= -100) throw err(400, `${etiqueta}: el descuento tiene que ser menor a 100%`);
+  const redondeo = [1, 10, 100, 1000].includes(Number(c.redondeo)) ? Number(c.redondeo) : 0;
+  return { modo, valor, redondeo };
+}
+function aplicarCambioNumero(actual, c) {
+  if (!c) return actual;
+  let n;
+  if (c.modo === 'fijo') n = c.valor;
+  else { if (actual == null) return actual; n = actual * (1 + c.valor / 100); }
+  n = c.redondeo ? Math.round(n / c.redondeo) * c.redondeo : round2(n);
+  return Math.max(n, 0);
+}
+function leerCambiosMasivos(body) {
+  const c = body || {};
+  const out = { set: {}, precio: null, costo: null };
+  CAMPOS_MASIVO_TEXTO.forEach(k => { if (c[k] !== undefined) out.set[k] = normalizarTexto(c[k]); });
+  // Cambiar de rubro sin decir subrubro: el subrubro viejo es de otro rubro, se vacía.
+  if (out.set.rubro !== undefined && out.set.subrubro === undefined) out.set.subrubro = '';
+  if (c.proveedorId !== undefined) {
+    if (c.proveedorId) {
+      const pid = toObjectId(c.proveedorId);
+      if (!pid) throw err(400, 'Proveedor inválido');
+      out.set.proveedorId = pid;
+      out.set.proveedor = normalizarTexto(c.proveedorNombre);
+    } else { out.set.proveedorId = null; out.set.proveedor = ''; }
+  }
+  if (c.activo !== undefined) out.set.activo = !!c.activo;
+  if (c.porcentajeIva !== undefined) out.set.porcentajeIva = normalizarPrecioOpcional(c.porcentajeIva, 'El IVA');
+  if (c.disponiblePara !== undefined) out.set.disponiblePara = normalizarEnum(c.disponiblePara, DISPONIBLE_PARA_VALIDOS, 'Disponible para', 'todos');
+  if (c.moneda !== undefined) out.set.moneda = normalizarMoneda(c.moneda);
+  if (c.unidadesPorBulto !== undefined) out.set.unidadesPorBulto = normalizarPrecioOpcional(c.unidadesPorBulto, 'Las unidades por bulto');
+  if (c.stockeable !== undefined) out.set.stockeable = !!c.stockeable;
+  out.precio = leerCambioNumero(c.precio, 'Precio');
+  out.costo = leerCambioNumero(c.costo, 'Costo');
+  if (!Object.keys(out.set).length && !out.precio && !out.costo) throw err(400, 'Elegí al menos un cambio.');
+  return out;
+}
+function matchMasivo(req, body) {
+  if (Array.isArray(body.ids)) {
+    const ids = body.ids.map(x => toObjectId(String(x))).filter(Boolean);
+    if (!ids.length) throw err(400, 'No hay productos seleccionados.');
+    return Object.assign({ _id: { $in: ids } }, filtroOrg(req));
+  }
+  if (body.filtro && typeof body.filtro === 'object') return armarMatchProductos(req, body.filtro);
+  throw err(400, 'No hay productos seleccionados.');
+}
+const mismoValor = (a, b) => String(a == null ? '' : a) === String(b == null ? '' : b);
+
+router.post('/masivo', authAdmin, usarSucursalOperar, async (req, res) => {
+  try {
+    if (!req.orgId) throw err(400, 'Elegí con qué sucursal estás trabajando.');
+    const body = req.body || {};
+    const cambios = leerCambiosMasivos(body.cambios);
+    const match = matchMasivo(req, body);
+    const camposLeer = { sku: 1, nombre: 1, precio: 1, costo: 1, preciosPorLista: 1, skuTiendanube: 1, unidadesPorBulto: 1, unidad: 1, tipoUnidad: 1, rubro: 1 };
+    Object.keys(cambios.set).forEach(k => { camposLeer[k] = 1; });
+    const resultado = await conReintento(async () => {
+      const db = await getDb();
+      const productos = await db.collection('productos_catalogo').find(match).project(camposLeer).limit(LIMITE_MASIVO + 1).toArray();
+      if (productos.length > LIMITE_MASIVO) throw err(400, `Son más de ${LIMITE_MASIVO} productos: achicá el filtro.`);
+      const listaCF = (cambios.precio) ? await obtenerListaPredeterminada(db, req) : null;
+      const ops = [], antes = [], ejemplo = [], idsPrecio = [];
+      let sinPrecioBase = 0;
+      for (const p of productos) {
+        const set = {}, prev = {};
+        for (const [k, v] of Object.entries(cambios.set)) {
+          const distinto = k === 'activo' ? (p.activo !== false) !== v : !mismoValor(p[k], v);
+          if (distinto) { set[k] = v; prev[k] = p[k] === undefined ? null : p[k]; }
+        }
+        if (cambios.costo) {
+          const n = aplicarCambioNumero(p.costo, cambios.costo);
+          if (n !== p.costo && n != null) { set.costo = n; prev.costo = p.costo == null ? null : p.costo; }
+        }
+        if (cambios.precio) {
+          const n = aplicarCambioNumero(p.precio, cambios.precio);
+          if (n == null) sinPrecioBase++;
+          else if (n !== p.precio) {
+            set.precio = n; prev.precio = p.precio == null ? null : p.precio;
+            const ppl = (p.preciosPorLista || []).filter(x => String(x.listaId) !== String(listaCF._id));
+            ppl.push({ listaId: listaCF._id, precio: n });
+            set.preciosPorLista = ppl;
+            idsPrecio.push(p._id);
+          }
+        }
+        if (!Object.keys(set).length) continue;
+        if (ejemplo.length < 5) ejemplo.push({ sku: p.sku, nombre: p.nombre, antes: Object.fromEntries(Object.keys(set).filter(k => k !== 'preciosPorLista').map(k => [k, prev[k]])), despues: Object.fromEntries(Object.entries(set).filter(([k]) => k !== 'preciosPorLista')) });
+        if (!body.simular) {
+          set.updatedAt = new Date();
+          ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: set } } });
+          antes.push({ _id: p._id, prev });
+        } else ops.push(null);
+      }
+      const out = { total: productos.length, cambian: ops.length, sinPrecioBase, ejemplo };
+      if (body.simular || !ops.length) return out;
+      for (let i = 0; i < ops.length; i += 500) await db.collection('productos_catalogo').bulkWrite(ops.slice(i, i + 500), { ordered: false });
+      const lote = await db.collection('productos_cambios_masivos').insertOne({
+        orgId: req.orgId, creadoEn: new Date(), usuario: (req.usuario && (req.usuario.nombre || req.usuario.usuario)) || '',
+        cambios: body.cambios, cantidad: antes.length, listaCFId: listaCF ? listaCF._id : null, antes, deshecho: false
+      });
+      out.loteId = lote.insertedId;
+      out.idsPrecio = idsPrecio;
+      return out;
+    });
+    // Precios a Tiendanube (opcional): solo los productos cuyo precio cambió, con la lista "Consumidor Final × bulto".
+    if (!body.simular && body.tiendanube && resultado.idsPrecio && resultado.idsPrecio.length) {
+      try { resultado.tiendanube = await lanzarSyncTnProductos(req, resultado.idsPrecio); }
+      catch (e) { resultado.tiendanube = { error: e.message }; }
+    }
+    delete resultado.idsPrecio;
+    res.json(resultado);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+async function lanzarSyncTnProductos(req, ids) {
+  const db = await conReintento(getDb);
+  const lista = await db.collection('productos_listas_precio').findOne(Object.assign({ formula: 'cf_x_bulto', activa: { $ne: false } }, filtroOrg(req)));
+  if (!lista) return { error: 'No hay una lista "Consumidor Final × bulto" para calcular el precio de la tienda.' };
+  const productos = await db.collection('productos_catalogo').find({ _id: { $in: ids } })
+    .project({ sku: 1, skuTiendanube: 1, precio: 1, unidadesPorBulto: 1, preciosPorLista: 1, unidad: 1, tipoUnidad: 1, nombre: 1, rubro: 1 }).toArray();
+  const preciosPorSku = new Map(), piezasPorSku = new Map();
+  productos.forEach(p => {
+    if (!p.skuTiendanube && !p.sku) return;
+    if (sinBultoPorM2(p)) return;
+    const { precio } = precioResuelto(p, lista, null);
+    if (precio > 0) preciosPorSku.set(String(p.skuTiendanube || p.sku), precio);
+    if ((p.unidad === 'm2' || p.tipoUnidad === 'superficie') && Number(p.unidadesPorBulto) > 0) piezasPorSku.set(String(p.skuTiendanube || p.sku).trim().toLowerCase(), { cobertura: Number(p.unidadesPorBulto), envase: /malla/i.test(String(p.nombre || '') + ' ' + String(p.rubro || '')) ? 'malla' : 'caja' });
+  });
+  if (!preciosPorSku.size) return { total: 0 };
+  const { insertedId: jobId } = await db.collection('productos_import_jobs').insertOne({
+    orgId: req.orgId, tipo: 'sync-tiendanube', listaId: lista._id, total: preciosPorSku.size, procesados: 0,
+    actualizados: 0, sinCambios: 0, noEncontrados: 0, errores: [], estado: 'procesando', creadoEn: new Date(), terminadoEn: null
+  });
+  procesarSincronizacionTiendanube(db, jobId, preciosPorSku, piezasPorSku).catch(async (e) => {
+    try { await db.collection('productos_import_jobs').updateOne({ _id: jobId }, { $set: { estado: 'error', errorGeneral: e.message, terminadoEn: new Date() } }); } catch (e2) { /* nada */ }
+  });
+  return { jobId, total: preciosPorSku.size };
+}
+
+// Últimos cambios masivos (para poder deshacer).
+router.get('/masivo/historial', authAdmin, usarSucursalOperar, async (req, res) => {
+  try {
+    const lotes = await conReintento(async () => {
+      const db = await getDb();
+      return db.collection('productos_cambios_masivos').find(filtroOrgMasivo(req)).project({ antes: 0 }).sort({ creadoEn: -1 }).limit(10).toArray();
+    });
+    res.json(lotes);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+// productos_cambios_masivos no es una colección compartida: se guarda con la sucursal que operó; el historial muestra todos
+// los del catálogo (cualquier sucursal), porque el catálogo es uno solo.
+function filtroOrgMasivo(req) {
+  const c = require('./compartido').estado;
+  return (c.activo && c.matriz) ? {} : filtroOrg(req);
+}
+
+router.post('/masivo/:id/deshacer', authAdmin, usarSucursalOperar, async (req, res) => {
+  try {
+    const id = toObjectId(req.params.id);
+    if (!id) throw err(400, 'id inválido');
+    const out = await conReintento(async () => {
+      const db = await getDb();
+      const lote = await db.collection('productos_cambios_masivos').findOne(Object.assign({ _id: id }, filtroOrgMasivo(req)));
+      if (!lote) throw err(404, 'Cambio no encontrado');
+      if (lote.deshecho) throw err(400, 'Ese cambio ya se deshizo.');
+      const ops = [];
+      for (const a of lote.antes || []) {
+        const set = { updatedAt: new Date() };
+        Object.entries(a.prev || {}).forEach(([k, v]) => { set[k] = { $literal: v }; });
+        const op = { updateOne: { filter: { _id: a._id }, update: [{ $set: set }] } };
+        if (a.prev.precio !== undefined && lote.listaCFId) {
+          // El ajuste de Consumidor Final vuelve al precio anterior (o se saca, si no había precio).
+          const sinCF = { $filter: { input: { $ifNull: ['$preciosPorLista', []] }, cond: { $ne: ['$$this.listaId', lote.listaCFId] } } };
+          set.preciosPorLista = a.prev.precio == null ? sinCF : { $concatArrays: [sinCF, [{ listaId: lote.listaCFId, precio: a.prev.precio }]] };
+        }
+        ops.push(op);
+      }
+      for (let i = 0; i < ops.length; i += 500) await db.collection('productos_catalogo').bulkWrite(ops.slice(i, i + 500), { ordered: false });
+      await db.collection('productos_cambios_masivos').updateOne({ _id: id }, { $set: { deshecho: true, deshechoEn: new Date() } });
+      return { restaurados: ops.length };
+    });
+    res.json(out);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
