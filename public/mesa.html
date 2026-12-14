@@ -325,6 +325,8 @@ const orden = l => (l.sinDec?-5:0) + (l.esperaCliente?0:50) + (l.prox&&l.prox.di
 function aviso(l){
   if (l.cierre) return [l.cierre.estado==='ganada'?'Ganada':(l.cierre.estado==='consulta'?'Consulta: ':'Perdida: ')+(l.cierre.motivo||''), l.cierre.estado==='ganada'?'ok':(l.cierre.estado==='consulta'?'warm':'bad')];
   if (l.sinDec) return ['Falta decidir','bad'];
+  if (l.yaCompro && l.esperaCliente) return ['🏆 Ya compró · espera '+mins(l.esperaMin),'ok'];
+  if (l.yaCompro) return ['🏆 Ya compró','ok'];
   if (l.esperaCliente) return ['Espera '+mins(l.esperaMin), l.esperaMin>240?'bad':'warm'];
   if (l.recordar) return l.recs>=3 ? [l.recs+' recordatorios: ¿cerrar?','bad'] : ['Sin respuesta: recordale','warm'];
   if (l.columna==='esperando') return [l.esperandoVence&&hhmm(l.esperandoVence)==='00:00'?'Vuelve a Hoy mañana':'Vence hoy '+hhmm(l.esperandoVence||new Date()),'cold'];
@@ -740,6 +742,7 @@ function cierre(){ sel=null; decOpen=false; pend=null; $('caj').hidden=true; $('
 function pedirDecision(destino){ pend = destino; decOpen = true; const l=cur(); if (l) pintarCaj(l, {keep:true}); }
 function cerrarCaj(){ const c = cur(); if (c && TOC.has(c.id) && c.convId) return pedirDecision(cierre); cierre(); }
 function pasoDe(l){
+  if (l.yaCompro) return 'Ya compró'+(l.yaCompro.at?' el '+new Date(l.yaCompro.at).toLocaleDateString('es-AR'):'')+' y volvió a escribir. Contestale y elegí "Atendido, sigue ganada": la venta queda con su fecha original. Si es una compra nueva, marcala Ganada.';
   if (l.recordar) return l.recs>=3 ? 'Ya van '+l.recs+' recordatorios sin respuesta. Mandá uno último o cerrala como perdida (sin respuesta).' : 'No contestó. Mandale un recordatorio amable: la pelota sigue de su lado.';
   return l.paso;
 }
@@ -749,7 +752,7 @@ function sugDe(l){
 }
 function decBar(l){
   return `<div class="dec" id="dec"><div class="dh"><span class="q">${pend?'Antes de salir: ':''}¿Qué sigue con ${esc(String(l.nombre).split(' ')[0])}?</span><span class="sp"></span><button class="later" data-d="keep">Volver al chat</button></div>
-   <div class="pills"><button class="pl" data-d="esperar">⏳ Espero al cliente hoy</button><button class="pl" data-d="seg">⏰ Seguimiento</button><button class="pl" data-d="pos">📅 Posponer</button><button class="pl ok" data-d="ganada">✅ Ganada</button><button class="pl bad" data-d="x">❌ Perdida</button><button class="pl" data-d="c">ℹ️ Solo consulta</button></div>
+   <div class="pills"><button class="pl" data-d="esperar">⏳ Espero al cliente hoy</button><button class="pl" data-d="seg">⏰ Seguimiento</button><button class="pl" data-d="pos">📅 Posponer</button>${l.yaCompro?`<button class="pl ok" data-d="sigueGanada" title="Ya compró el ${new Date(l.yaCompro.at).toLocaleDateString('es-AR')}: se vuelve a cerrar la venta original, con su fecha">🏆 Atendido, sigue ganada</button>`:''}<button class="pl ok" data-d="ganada"${l.yaCompro?' title="Compra nueva: cuenta como otra venta ganada, con fecha de hoy"':''}>✅ ${l.yaCompro?'Ganada (compra nueva)':'Ganada'}</button><button class="pl bad" data-d="x">❌ Perdida</button><button class="pl" data-d="c">ℹ️ Solo consulta</button></div>
    <div class="sub" id="decSub"></div>${pend?'<div><button class="later" data-d="later">Decidir después</button></div>':''}</div>`;
 }
 function ligarDec(l){
@@ -776,11 +779,12 @@ async function decidir(l, k, btn){
       else if (k.startsWith('s:')) body = {tipo:'seguimiento', dias:+k.slice(2)};
       else if (k==='p') body = {tipo:'posponer', fecha:$('pf').value};
       else if (k==='ganada') body = {tipo:'ganada'};
+      else if (k==='sigueGanada') body = {tipo:'sigueGanada'};
       else if (k.startsWith('c:')) body = {tipo:'consulta', motivo:k.slice(2)};
       else body = {tipo:'perdida', motivo:k.split(':')[1]||''};
       if (btn) btn.disabled = true;
       await post(`/api/mesa/${l.convId}/decidir`, body);
-      toast({esperar:'Esperando respuesta. Si no contesta hoy, vuelve a Hoy para recordarle.',seguimiento:'Seguimiento programado',posponer:'Pospuesta',ganada:'¡Venta cerrada!',perdida:'Marcada como perdida',consulta:'Consulta resuelta, sin venta'}[body.tipo]);
+      toast({esperar:'Esperando respuesta. Si no contesta hoy, vuelve a Hoy para recordarle.',seguimiento:'Seguimiento programado',posponer:'Pospuesta',ganada:'¡Venta cerrada!',perdida:'Marcada como perdida',consulta:l.yaCompro?'Listo: sigue como ganada':'Consulta resuelta, sin venta',sigueGanada:'Listo: sigue como ganada, con su fecha original'}[body.tipo]);
     }
     TOC.delete(l.id); decOpen = false;
     const f = pend; pend = null;

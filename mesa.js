@@ -40,6 +40,16 @@ function desdePendiente({ esperaCliente, ultimoAt, m, c }) {
   }
   return fechas.length ? new Date(Math.min(...fechas.map(f => f.getTime()))) : null; // la más antigua: es desde cuando sigue sin resolverse
 }
+// Conversaciones ganadas que se reabrieron solas antes del 14/12/2026 (se borraba la venta): se recupera del historial
+// si lo último que pasó fue "Venta ganada" → "Reabierta: el cliente volvió a escribir" y no se volvió a cerrar después.
+function ganadaReabiertaAntes(hist) {
+  const h = hist || []; let i = h.length - 1;
+  const esCierre = t => /^(Venta ganada|Perdida|Consulta resuelta|Atendido, sigue ganada)/.test(t || '');
+  for (; i >= 0; i--) { const t = h[i].txt || ''; if (esCierre(t)) return null; if (/^Reabierta/.test(t)) break; }
+  if (i < 0 || h[i].usuario !== 'Sistema' || !/volvió a escribir/.test(h[i].txt || '')) return null;
+  for (let j = i - 1; j >= 0; j--) { const t = h[j].txt || ''; if (/^Reabierta/.test(t)) return null; if (esCierre(t)) return /^(Venta ganada|Atendido, sigue ganada)/.test(t) ? { estado: 'ganada', motivo: '', at: h[j].at, usuario: h[j].usuario || '', opId: null, recuperada: true } : null; }
+  return null;
+}
 function etapaDe(c, m, pres) {
   if (m.etapa && ['nuevo', 'conversando', 'presupuesto', 'cerrando'].includes(m.etapa)) return m.etapa;
   if (pres && pres.estado === 'presupuestado' && !pres.convertidoEnVentaId && ((pres.seguimiento || []).length > 1 || !pres.origenBot)) return 'presupuesto';
@@ -90,15 +100,18 @@ async function armar(db, req, { cerradas }) {
   for (const c of convs) {
     let m = c.mesa || {}; let cerrada = !!m.cierre;
     // Si el cliente vuelve a escribir después de cerrada (ganada o perdida), se reabre sola y vuelve a Hoy.
-    if (cerrada) { const uu = porConv.get(String(c._id)); const cat = m.cierre.at && new Date(m.cierre.at);
+    if (cerrada) { const uu = porConv.get(String(c._id)); const cat = (m.cierre.revisadoAt || m.cierre.at) && new Date(m.cierre.revisadoAt || m.cierre.at);
       if (uu && uu.ult && uu.ult.dir === 'in' && cat && new Date(uu.ult.at) > cat) {
         try {
           const ci = m.cierre;
-          const r = await db.collection(COL_C).updateOne({ _id: c._id, 'mesa.cierre': { $exists: true } }, { $unset: { 'mesa.cierre': '' }, $push: { 'mesa.historial': { at: ahora, txt: 'Reabierta: el cliente volvió a escribir', usuario: 'Sistema' } } });
+          // Si era una venta ganada se guarda (14/12/2026): vuelve a Hoy para contestarle, pero la venta no se pierde ni cambia de fecha ("Atendido, sigue ganada").
+          const set = ci.estado === 'ganada' ? { 'mesa.ganadaPrev': ci } : {};
+          const r = await db.collection(COL_C).updateOne({ _id: c._id, 'mesa.cierre': { $exists: true } }, Object.assign({ $unset: { 'mesa.cierre': '' }, $push: { 'mesa.historial': { at: ahora, txt: ci.estado === 'ganada' ? 'Reabierta: el cliente volvió a escribir (ya compró, la venta se conserva)' : 'Reabierta: el cliente volvió a escribir', usuario: 'Sistema' } } }, ci.estado === 'ganada' ? { $set: set } : {}));
           if (r.modifiedCount && ['perdida', 'consulta'].includes(ci.estado) && ci.opId) await db.collection('oportunidades').updateOne({ _id: ci.opId, estado: 'descartada' }, { $set: { estado: 'activa', motivoDescarte: '', updatedAt: ahora } });
-          m = Object.assign({}, m, { cierre: null }); cerrada = false;
+          m = Object.assign({}, m, { cierre: null }, ci.estado === 'ganada' ? { ganadaPrev: ci } : {}); cerrada = false;
         } catch (e) { /* si falla queda cerrada */ }
       } }
+    if (!cerrada && !m.ganadaPrev) { const g = ganadaReabiertaAntes(m.historial); if (g) { m = Object.assign({}, m, { ganadaPrev: g }); db.collection(COL_C).updateOne({ _id: c._id, 'mesa.cierre': { $in: [null] }, 'mesa.ganadaPrev': { $exists: false } }, { $set: { 'mesa.ganadaPrev': g } }).catch(() => {}); } }
     if (cerrada && !cerradas) { vistos.add(c.tel10); continue; }
     const u = porConv.get(String(c._id)); const op = opPorTel.get(c.tel10) || null; const pres = presPorConv.get(String(c._id)) || null; const a = c.asistente || null;
     vistos.add(c.tel10);
@@ -122,7 +135,7 @@ async function armar(db, req, { cerradas }) {
       presupuesto: pres ? { id: String(pres._id), numero: pres.numero, total: Number(pres.total) || 0, items: (pres.items || []).length, estado: pres.estado, borrador: !!(pres.origenBot && pres.usuarioNombre === 'Bot de WhatsApp' && (pres.seguimiento || []).length <= 1) } : null,
       etapa, columna: columnaDe({ esp: esperaCliente, m, prox, etapa, asesorHablo: !!(ultimo && ultimo.dir === 'out' && (ultimo.origen === 'asesor' || c.estado === 'bot')) }), recordar: !!m.recordar, recs: m.recs || 0, sinDec: !!m.sinDec, esperandoVence: m.esperando ? m.esperando.venceAt : null, fuente: c.referral && (c.referral.headline || c.referral.source_id) ? 'Meta Ads · ' + (c.referral.headline || '') : 'Directo',
       notas: m.notas || '', historial: (m.historial || []).slice(-30), cierre: m.cierre || null, actualizado: (ultimo && ultimo.at) || c.updatedAt,
-      pendienteDesde: pendDesde, sin24
+      pendienteDesde: pendDesde, sin24, yaCompro: !cerrada && m.ganadaPrev ? { at: m.ganadaPrev.at, usuario: m.ganadaPrev.usuario || '' } : null
     });
   }
   // oportunidades activas sin conversación guardada (vienen de Azuite o se cargaron a mano): se ven igual, sin chat
@@ -413,7 +426,7 @@ router.post('/:id/cerrar', auth, async (req, res) => {
     const ahora = new Date(); const q = quien(req);
     const op = await db.collection('oportunidades').findOne(Object.assign({ estado: 'activa' }, filtroOrg(req), { 'cliente.telefono': { $regex: c.tel10 + '$' } }));
     if (op) await db.collection('oportunidades').updateOne({ _id: op._id }, { $set: estado === 'ganada' ? { proximaAccion: null, updatedAt: ahora } : { estado: 'descartada', motivoDescarte: (estado === 'consulta' ? 'Consulta resuelta: ' : 'Perdida: ') + motivo, proximaAccion: null, updatedAt: ahora } });
-    await db.collection(COL_C).updateOne({ _id: c._id }, { $set: { 'mesa.cierre': { estado, motivo, at: ahora, usuario: q.nombre, opId: op ? op._id : null } }, $push: { 'mesa.historial': reg(req, estado === 'ganada' ? 'Venta ganada' : 'Perdida: ' + motivo) } });
+    await db.collection(COL_C).updateOne({ _id: c._id }, { $set: { 'mesa.cierre': { estado, motivo, at: ahora, usuario: q.nombre, opId: op ? op._id : null } }, $unset: { 'mesa.ganadaPrev': '' }, $push: { 'mesa.historial': reg(req, estado === 'ganada' ? 'Venta ganada' : 'Perdida: ' + motivo) } });
     if (estado === 'ganada') avisarGanada(db, c);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -449,15 +462,23 @@ async function cerrarConv(db, req, c, estado, motivo) {
   const ahora = new Date(); const q = quien(req);
   const op = await db.collection('oportunidades').findOne(Object.assign({ estado: 'activa' }, filtroOrg(req), { 'cliente.telefono': { $regex: c.tel10 + '$' } }));
   if (op) await db.collection('oportunidades').updateOne({ _id: op._id }, { $set: estado === 'ganada' ? { proximaAccion: null, updatedAt: ahora } : { estado: 'descartada', motivoDescarte: 'Perdida: ' + motivo, proximaAccion: null, updatedAt: ahora } });
-  return { $set: { 'mesa.cierre': { estado, motivo, at: ahora, usuario: q.nombre, opId: op ? op._id : null }, 'mesa.recs': 0 }, $unset: { 'mesa.esperando': '', 'mesa.recordar': '', 'mesa.sinDec': '', 'mesa.prox': '' } };
+  return { $set: { 'mesa.cierre': { estado, motivo, at: ahora, usuario: q.nombre, opId: op ? op._id : null }, 'mesa.recs': 0 }, $unset: { 'mesa.esperando': '', 'mesa.recordar': '', 'mesa.sinDec': '', 'mesa.prox': '', 'mesa.ganadaPrev': '' } };
 }
 // Al salir de una conversación el vendedor decide qué sigue: esperar al cliente (vence hoy a las 15 hs y vuelve a Hoy para recordarle),
 // seguimiento (1, 2 o 7 días), posponer (fecha) o cerrar (ganada / perdida con motivo).
 router.post('/:id/decidir', auth, async (req, res) => {
   try {
     const b = req.body || {}; const tipo = b.tipo; const ahora = new Date();
-    if (!['esperar', 'seguimiento', 'posponer', 'ganada', 'perdida', 'consulta'].includes(tipo)) return res.status(400).json({ error: 'Decisión inválida.' });
+    if (!['esperar', 'seguimiento', 'posponer', 'ganada', 'perdida', 'consulta', 'sigueGanada'].includes(tipo)) return res.status(400).json({ error: 'Decisión inválida.' });
     const db = await getDb(); const c = await convDeReq(db, req); if (!c) return res.status(404).json({ error: 'No encontrada.' });
+    // Cliente que ya compró y volvió a escribir: "Atendido, sigue ganada" (o "Solo consulta") vuelve a cerrar la venta original, con su fecha.
+    const gp = c.mesa && c.mesa.ganadaPrev;
+    if (tipo === 'sigueGanada' || (tipo === 'consulta' && gp)) {
+      if (!gp) return res.status(400).json({ error: 'Esta conversación no tiene una venta ganada para conservar.' });
+      const nota = tipo === 'consulta' && b.motivo ? ' (consulta: ' + String(b.motivo).slice(0, 120) + ')' : '';
+      await db.collection(COL_C).updateOne({ _id: c._id }, { $set: { 'mesa.cierre': Object.assign({}, gp, { revisadoAt: ahora }), 'mesa.recs': 0 }, $unset: { 'mesa.ganadaPrev': '', 'mesa.esperando': '', 'mesa.recordar': '', 'mesa.sinDec': '', 'mesa.prox': '' }, $push: { 'mesa.historial': reg(req, 'Atendido, sigue ganada' + nota) } });
+      return res.json({ ok: true, sigueGanada: true });
+    }
     const ult = await db.collection(COL_M).find({ convId: c._id }).sort({ at: -1 }).limit(1).toArray();
     const clienteRespondio = ult.length && ult[0].dir === 'in';
     const update = { $set: {}, $unset: { 'mesa.recordar': '', 'mesa.sinDec': '' }, $push: { 'mesa.historial': null } };
