@@ -147,6 +147,7 @@
           <button class="btn secondary" title="Elegir qué columnas mostrar en la tabla" onclick="abrirColumnas()">⚙️ Columnas</button>
           <button class="btn secondary" onclick="exportarXlsx()">Exportar</button>
           <button class="btn secondary" onclick="abrirImportar()">Importar</button>
+          <button class="btn secondary" title="Buscar artículos repetidos con distinto código y unificarlos en uno" onclick="abrirUnificarProd()">Unificar duplicados</button>
           <button class="btn secondary" onclick="abrirDuplicadosSku()">Revisar SKUs duplicados</button>
           <button class="btn secondary" title="Completa el precio de los productos que lo tienen vacío, trayéndolo desde tu tienda real de Tiendanube" onclick="abrirRecuperarPreciosTiendanube()">🛟 Recuperar precios</button>
           <button class="btn secondary" onclick="abrirListasPrecio()">Listas de precio</button>
@@ -755,7 +756,7 @@ function renderProductos(){
   body.innerHTML = productosCache.map(p => `
     <tr>
       <td><input type="checkbox" style="width:auto" ${masivoTodos || masivoSel.has(String(p._id)) ? 'checked' : ''} onchange="masivoTildar('${p._id}', this.checked)"></td>
-      <td><strong>${escapeHtml(p.sku)}</strong></td>
+      <td><strong>${escapeHtml(p.sku)}</strong>${(p.codigosAlternativos || []).length ? `<div class="muted" style="font-size:11px" title="Códigos de productos unificados en este">también: ${escapeHtml(p.codigosAlternativos.join(', '))}</div>` : ''}</td>
       <td>${escapeHtml(p.nombre)}${p.descripcion ? `<div class="muted">${escapeHtml(p.descripcion)}</div>` : ''}</td>
       ${columnas.map(c => c.render(p)).join('')}
       <td style="white-space:nowrap">
@@ -803,6 +804,7 @@ function renderMasivoBar(){
       <strong>${n} seleccionado${n===1?'':'s'}</strong>
       ${ofrecerTodos ? `<button class="btn small secondary" onclick="masivoTodosDelFiltro()">Seleccionar los ${productosTotal} del filtro</button>` : ''}
       <button class="btn small" onclick="abrirMasivo()">✏️ Editar en lote</button>
+      ${!masivoTodos && n >= 2 && n <= 30 ? `<button class="btn small secondary" title="Juntar los productos tildados en uno solo" onclick="abrirUnificarProd(true)">🔗 Unificar tildados</button>` : ''}
       <button class="btn small secondary" onclick="masivoLimpiar()">Quitar selección</button>
     </div>`;
 }
@@ -1519,6 +1521,114 @@ async function confirmarRecuperarPreciosTiendanube(){
 // ejecuta la fusión. Ver productos.js (GET /duplicados-sku, POST
 // /consolidar-sku) para el detalle de qué se considera "seguro" fusionar
 // automáticamente.
+// -------------------------------------------------------------------
+// Unificar productos duplicados (14/12/2026, pedido de Matias): igual que en Clientes. Ver unificarProductos.js.
+// -------------------------------------------------------------------
+const UP = '/api/unificar-productos';
+async function abrirUnificarProd(tildados){
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg">
+      <div class="modal" style="max-width:1000px;width:96%">
+        <span class="close-x" onclick="cerrarModal()">✕</span>
+        <h2>Unificar productos duplicados</h2>
+        <p class="muted">Artículos que parecen el mismo con distinto código (mismo nombre, mismo código de proveedor o de barras). Elegí cuál se conserva y tildá los duplicados que se juntan con él:
+        sus ventas, presupuestos, compras y movimientos pasan al que se conserva, el <b>stock se suma</b> por depósito, se juntan los códigos de proveedor y la receta de costos,
+        y el código del duplicado queda como <b>código alternativo</b> (se lo sigue encontrando en los buscadores). Los duplicados quedan inactivos.
+        Tiendanube: si el que se conserva no está publicado y el duplicado sí, toma su publicación y se le manda el stock sumado.</p>
+        <label style="display:flex;gap:6px;align-items:center;margin:4px 0"><input type="checkbox" id="upTnCero" style="width:auto" checked> Si los dos están publicados en Tiendanube, poner en 0 el stock de la publicación del duplicado (deja de actualizarse sola)</label>
+        <div style="margin:6px 0"><input type="text" id="upQ" placeholder="Buscar por nombre o código (ej: porcellanato 60x60)…" style="width:60%" onkeydown="if(event.key==='Enter') buscarUnificarProd()"> <button class="btn secondary" onclick="buscarUnificarProd()">Buscar</button></div>
+        <div id="upBusca"></div>
+        <div class="err" id="upErr"></div>
+        <div id="upLista"><p class="muted">${tildados ? '' : 'Buscando duplicados…'}</p></div>
+      </div>
+    </div>`;
+  if (tildados) await cargarTildadosProd(); else await cargarUnificarProd();
+}
+function upMoney(m){ return m.precio == null ? '' : (m.moneda === 'USD' ? 'US$ ' : '$ ') + Number(m.precio).toLocaleString('es-AR', {maximumFractionDigits:2}); }
+function upGrupoHtml(g, gi){ const manual = gi >= 100000; return `
+      <div id="upG${gi}" style="border:1px solid #ccc;border-radius:8px;padding:8px 10px;margin:8px 0;${g.riesgo ? 'border-color:#d9a400;background:rgba(217,164,0,.08)' : ''}">
+        <div class="muted" style="margin-bottom:4px"><b>${escapeHtml(g.motivo)}</b>${g.avisos && g.avisos.length ? ' — revisá: ' + escapeHtml(g.avisos.join(', ')) : ''}</div>
+        <div style="overflow-x:auto"><table style="width:100%;font-size:13px;border-collapse:collapse">
+          <tr class="muted"><td>Conservar</td><td>Juntar</td><td>SKU</td><td>Producto</td><td>Marca</td><td>Unidad</td><td style="text-align:right">Precio</td><td>Proveedor / código</td><td style="text-align:right">Stock</td><td style="text-align:right">Ventas</td><td>Tiendanube</td></tr>
+          ${g.miembros.map((m, mi) => `<tr>
+            <td><input type="radio" style="width:auto" name="upK${gi}" value="${m._id}" ${mi === 0 ? 'checked' : ''} onchange="upMarcar(${gi})"></td>
+            <td><input type="checkbox" style="width:auto" class="upC${gi}" value="${m._id}" ${mi === 0 ? 'disabled' : (manual ? '' : 'checked')}></td>
+            <td><b>${escapeHtml(m.sku)}</b>${m.alternativos && m.alternativos.length ? `<div class="muted" style="font-size:11px">también: ${escapeHtml(m.alternativos.join(', '))}</div>` : ''}</td>
+            <td>${escapeHtml(m.nombre)}</td><td>${escapeHtml(m.marca)}</td><td>${escapeHtml(m.unidad)}</td><td style="text-align:right">${upMoney(m)}</td>
+            <td>${escapeHtml([m.proveedor, m.codigoExterno].filter(Boolean).join(' · '))}</td>
+            <td style="text-align:right">${Number(m.stock || 0).toLocaleString('es-AR')}</td><td style="text-align:right">${m.ventas}</td><td>${m.tiendanube ? '✓ ' + escapeHtml(m.tiendanube) : ''}</td></tr>`).join('')}
+        </table></div>
+        <button class="btn" style="margin-top:6px" onclick="unificarGrupoProd(${gi})">Unificar este grupo</button>
+        <span class="muted" id="upR${gi}"></span>
+      </div>`; }
+let upManual = 0;
+async function buscarUnificarProd(){
+  const q = document.getElementById('upQ').value.trim(), out = document.getElementById('upBusca'), errEl = document.getElementById('upErr'); errEl.textContent = '';
+  if (q.length < 2){ out.innerHTML = ''; return; }
+  out.innerHTML = '<p class="muted">Buscando…</p>';
+  try{
+    const r = await fetch(UP + '/buscar?q=' + encodeURIComponent(q), {headers: headersAuth()});
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    if (d.miembros.length < 2){ out.innerHTML = '<p class="muted">' + (d.miembros.length ? 'Solo hay un producto con eso.' : 'No se encontró ningún producto.') + '</p>'; return; }
+    out.innerHTML = '<p class="muted">Resultados de la búsqueda (hasta 60). Tildá los que son el mismo artículo y elegí cuál se conserva:</p>' + upGrupoHtml({motivo: 'Búsqueda manual', riesgo: false, miembros: d.miembros}, 100000 + (++upManual));
+  }catch(e){ out.innerHTML = ''; errEl.textContent = e.message; }
+}
+async function cargarTildadosProd(){
+  const out = document.getElementById('upLista'), errEl = document.getElementById('upErr');
+  try{
+    const r = await fetch(UP + '/detalle?ids=' + [...masivoSel].join(','), {headers: headersAuth()});
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    const gi = 100000 + (++upManual);
+    out.innerHTML = '<p class="muted">Productos tildados. Elegí cuál se conserva y tildá los que se juntan con él:</p>' + upGrupoHtml({motivo: 'Tildados en la lista', riesgo: false, miembros: d.miembros}, gi);
+    document.querySelectorAll('.upC' + gi).forEach(c => { if (!c.disabled) c.checked = true; });
+  }catch(e){ out.innerHTML = ''; errEl.textContent = e.message; }
+}
+async function cargarUnificarProd(){
+  const out = document.getElementById('upLista'), errEl = document.getElementById('upErr'); if (!out) return;
+  try{
+    const r = await fetch(UP + '/grupos', {headers: headersAuth()});
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    if (!d.grupos.length){ out.innerHTML = '<p class="ok-msg">No se encontraron productos duplicados. Si tenés alguno con nombre distinto, buscalo arriba.</p>'; return; }
+    out.innerHTML = `<p><b>${d.total}</b> grupo(s) de posibles duplicados${d.total > d.grupos.length ? ' (se muestran los primeros ' + d.grupos.length + ')' : ''}.
+      ${d.sinRiesgo ? `<button class="btn secondary upTodosBtn" style="margin-left:8px" onclick="unificarTodosProd(false)">Unificar los ${d.sinRiesgo} sin dudas</button>` : ''}</p><p class="muted" id="upProg"></p>` + d.grupos.map((g, gi) => upGrupoHtml(g, gi)).join('');
+  }catch(e){ out.innerHTML = ''; errEl.textContent = e.message; }
+}
+async function unificarTodosProd(incluirDudosos){
+  const prog = document.getElementById('upProg');
+  if (!confirm('Se van a unificar todos los grupos sin dudas (misma unidad, precios parecidos y no más de uno publicado en Tiendanube). En cada grupo se conserva el producto con más ventas. No hay botón para deshacerlo. ¿Seguimos?')) return;
+  document.querySelectorAll('.upTodosBtn').forEach(b => b.disabled = true);
+  if (prog) prog.textContent = 'Unificando, puede tardar un par de minutos…';
+  try{
+    const r = await fetch(UP + '/unificar-todos', {method:'POST', headers: headersAuthJson(), body: JSON.stringify({incluirDudosos: !!incluirDudosos, tnStockCero: document.getElementById('upTnCero').checked})});
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    document.getElementById('upLista').innerHTML = '<p class="ok-msg">Listo: ' + d.grupos + ' grupos unificados (' + d.unificados + ' productos duplicados juntados).</p>' + (d.errores && d.errores.length ? '<p class="err">No se pudieron unificar: ' + escapeHtml(d.errores.join(' · ')) + '</p>' : '');
+    if (typeof cargarProductos === 'function') cargarProductos();
+  }catch(e){ if (prog) prog.textContent = ''; document.getElementById('upErr').textContent = e.message; document.querySelectorAll('.upTodosBtn').forEach(b => b.disabled = false); }
+}
+function upMarcar(gi){
+  const k = document.querySelector('input[name="upK' + gi + '"]:checked').value;
+  document.querySelectorAll('.upC' + gi).forEach(c => { if (c.value === k){ c.checked = false; c.disabled = true; } else if (c.disabled){ c.disabled = false; c.checked = gi < 100000; } });
+}
+async function unificarGrupoProd(gi){
+  const k = document.querySelector('input[name="upK' + gi + '"]:checked').value;
+  const perd = [...document.querySelectorAll('.upC' + gi)].filter(c => c.checked && c.value !== k).map(c => c.value);
+  if (!perd.length){ alert('Tildá al menos un duplicado para juntar.'); return; }
+  if (!confirm('¿Unificar ' + perd.length + ' producto(s) duplicado(s) en el que conservás? El stock se suma y los duplicados quedan inactivos. No se puede deshacer fácilmente.')) return;
+  const res = document.getElementById('upR' + gi); res.textContent = ' Unificando…';
+  try{
+    const r = await fetch(UP + '/unificar', {method:'POST', headers: headersAuthJson(), body: JSON.stringify({ganadorId: k, perdedorIds: perd, tnStockCero: document.getElementById('upTnCero').checked})});
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    const extra = [];
+    if (d.codigosAlternativos && d.codigosAlternativos.length) extra.push('se lo encuentra también como ' + d.codigosAlternativos.join(', '));
+    if (d.tnTomado) extra.push('tomó la publicación de Tiendanube ' + d.tnTomado);
+    if (d.tnCero && d.tnCero.length) extra.push('stock 0 en Tiendanube para ' + d.tnCero.map(x => x.sku + (x.ok ? '' : ' (falló, hacelo a mano)')).join(', '));
+    else if (d.tnHuerfanos && d.tnHuerfanos.length) extra.push('la publicación ' + d.tnHuerfanos.join(', ') + ' de Tiendanube ya no se actualiza: pausala o borrala');
+    document.getElementById('upG' + gi).innerHTML = '<span class="ok-msg">Listo: ' + d.unificados + ' unificado(s) en ' + escapeHtml(d.conservado) + (extra.length ? ' — ' + escapeHtml(extra.join('; ')) : '') + '.</span>';
+    if (gi >= 100000) { masivoSel.clear(); masivoTodos = false; }
+    if (typeof cargarProductos === 'function') cargarProductos();
+  }catch(e){ res.textContent = ' ' + e.message; }
+}
+
 async function abrirDuplicadosSku(){
   document.getElementById('modalRoot').innerHTML = `
     <div class="modal-bg">

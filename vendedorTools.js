@@ -82,7 +82,7 @@ async function buscarProductos(db, orgId, args, modo) {
   const tokens = tokensDe(consulta);
   if (!tokens.length) return { productos: [], aviso: 'Consulta vacía: pedile al cliente qué producto busca.' };
   const base = { orgId, activo: { $ne: false } };
-  const campos = (re) => ({ $or: [{ nombre: re }, { sku: re }, { marca: re }, { rubro: re }, { subrubro: re }] });
+  const campos = (re) => ({ $or: [{ nombre: re }, { sku: re }, { codigosAlternativos: re }, { marca: re }, { rubro: re }, { subrubro: re }] });
   const regs = tokens.map(t => new RegExp(patronDeToken(t), 'i'));
   const proj = { sku: 1, nombre: 1, marca: 1, rubro: 1, subrubro: 1, unidad: 1, unidadesPorBulto: 1, indicaCtdBultos: 1, precio: 1, preciosPorLista: 1, porcentajeIva: 1, descripcion: 1, stockeable: 1, moneda: 1, costo: 1, skuTiendanube: 1 };
   let cand = await db.collection('productos_catalogo').find(Object.assign({ $and: regs.map(campos) }, base)).project(proj).limit(60).toArray();

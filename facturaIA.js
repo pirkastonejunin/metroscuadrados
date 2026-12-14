@@ -517,7 +517,7 @@ async function buscarProducto(db, filtro, item) {
 
   const codigo = String(item.codigo || '').trim();
   if (codigo) {
-    const porSku = await db.collection('productos_catalogo').find(Object.assign({ sku: { $regex: '^' + escaparRegex(codigo) + '$', $options: 'i' } }, base)).project(proy).limit(3).toArray();
+    const porSku = await db.collection('productos_catalogo').find(Object.assign({ $or: [{ sku: { $regex: '^' + escaparRegex(codigo) + '$', $options: 'i' } }, { codigosAlternativos: { $regex: '^' + escaparRegex(codigo) + '$', $options: 'i' } }] }, base)).project(proy).limit(3).toArray();
     porSku.forEach(p => agregar(p, 1, 'sku'));
   }
   const toks = tokens(item.descripcion).sort((a, b) => b.length - a.length).slice(0, 4);

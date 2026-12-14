@@ -1766,7 +1766,7 @@ function armarMatchProductos(req, src) {
       if (palabras.length) {
         match.$and = palabras.map(w => {
           const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-          return { $or: [{ nombre: re }, { sku: re }] };
+          return { $or: [{ nombre: re }, { sku: re }, { codigosAlternativos: re }] };
         });
       }
     }

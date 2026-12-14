@@ -268,7 +268,7 @@ router.get('/productos', authAdmin, async (req, res) => {
       if (palabras.length) {
         match.$and = palabras.map(p => {
           const re = new RegExp(escaparRegex(p), 'i');
-          return { $or: [{ sku: re }, { nombre: re }] };
+          return { $or: [{ sku: re }, { nombre: re }, { codigosAlternativos: re }] };
         });
       }
     }

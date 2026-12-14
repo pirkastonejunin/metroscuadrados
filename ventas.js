@@ -319,7 +319,7 @@ router.get('/productos', authAdmin, async (req, res) => {
       const palabras = String(req.query.q).trim().split(/\s+/).filter(Boolean).slice(0, 6);
       if (palabras.length) match.$and = palabras.map(w => {
         const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-        return { $or: [{ sku: re }, { nombre: re }] };
+        return { $or: [{ sku: re }, { nombre: re }, { codigosAlternativos: re }] };
       });
     }
     if (req.query.ids) {

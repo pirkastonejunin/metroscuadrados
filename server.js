@@ -75,6 +75,7 @@ app.use('/api/crm-import-historico', require('./crmImportHistorico'));
 app.use('/api/unificar-vendedores', require('./unificarVendedores'));
 app.use('/api/estado-migracion', require('./estadoMigracion'));
 app.use('/api/unificar-clientes', require('./unificarClientes'));
+app.use('/api/unificar-productos', require('./unificarProductos'));
 app.use('/api/unificar-proveedores', require('./unificarProveedores'));
 app.use('/api/unificar-catalogo', require('./unificarCatalogo'));
 app.use('/api/tiendanube-vinculo', require('./tiendanubeVinculo'));

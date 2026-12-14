@@ -570,7 +570,7 @@ router.get('/materiales/buscar', authAdmin, async (req, res) => {
     if (!palabras.length) return res.json([]);
     const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const match = Object.assign({ activo: { $ne: false } }, filtroOrg(req), {
-      $and: palabras.map(p => { const re = new RegExp(esc(p), 'i'); return { $or: [{ sku: re }, { nombre: re }] }; })
+      $and: palabras.map(p => { const re = new RegExp(esc(p), 'i'); return { $or: [{ sku: re }, { nombre: re }, { codigosAlternativos: re }] }; })
     });
     const lista = await conReintento(async () => {
       const db = await getDb();

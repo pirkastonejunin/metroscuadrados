@@ -528,7 +528,7 @@ router.get('/resumen-depositos', authAdmin, async (req, res) => {
         if (req.query.rubro) mp.rubro = req.query.rubro;
         if (req.query.marca) mp.marca = req.query.marca;
         const palabras = String(req.query.q || '').trim().split(/\s+/).filter(Boolean).slice(0, 6);
-        if (palabras.length) mp.$and = palabras.map(w => { const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); return { $or: [{ nombre: re }, { sku: re }] }; });
+        if (palabras.length) mp.$and = palabras.map(w => { const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); return { $or: [{ nombre: re }, { sku: re }, { codigosAlternativos: re }] }; });
         idsPermitidos = new Set((await db.collection('productos_catalogo').find(mp).project({ _id: 1 }).toArray()).map(p => String(p._id)));
       }
       const permitido = (e) => !idsPermitidos || idsPermitidos.has(String(e.productoId));
@@ -653,7 +653,7 @@ router.get('/actual', authAdmin, async (req, res) => {
         const palabras = String(req.query.q).trim().split(/\s+/).filter(Boolean).slice(0, 6);
         if (palabras.length) matchProd.$and = palabras.map(w => {
           const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-          return { $or: [{ nombre: re }, { sku: re }] };
+          return { $or: [{ nombre: re }, { sku: re }, { codigosAlternativos: re }] };
         });
       }
       const productos = idsProd.length
