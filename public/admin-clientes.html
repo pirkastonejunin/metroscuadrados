@@ -688,6 +688,7 @@ function abrirEditarCliente(id){
           <button data-tab="productos" onclick="mostrarTabCliente('productos', '${id}')">Productos comprados</button>
           <button data-tab="obras" onclick="mostrarTabCliente('obras', '${id}')">Obras</button>
           <button data-tab="visitas" onclick="mostrarTabCliente('visitas', '${id}')">Visitas</button>
+          <button data-tab="fotos" onclick="mostrarTabCliente('fotos', '${id}')">Fotos</button>
         </div>
         <div id="tabClienteDatos">
           ${formularioCliente(c)}
@@ -701,6 +702,7 @@ function abrirEditarCliente(id){
         <div id="tabClienteProductos" class="hidden"><div id="prodContenido" class="muted">Cargando...</div></div>
         <div id="tabClienteObras" class="hidden"><div id="obrasContenido" class="muted">Cargando...</div></div>
         <div id="tabClienteVisitas" class="hidden"><div id="visitasContenido" class="muted">Cargando...</div></div>
+        <div id="tabClienteFotos" class="hidden"><div id="fotosContenido" class="muted">Cargando...</div></div>
       </div>
     </div>
   `;
@@ -714,11 +716,13 @@ function mostrarTabCliente(tab, clienteId){
   document.getElementById('tabClienteProductos').classList.toggle('hidden', tab !== 'productos');
   document.getElementById('tabClienteObras').classList.toggle('hidden', tab !== 'obras');
   document.getElementById('tabClienteVisitas').classList.toggle('hidden', tab !== 'visitas');
+  document.getElementById('tabClienteFotos').classList.toggle('hidden', tab !== 'fotos');
   if (tab === 'cuenta-corriente') cargarCuentaCorrienteTab(clienteId);
   if (tab === 'presupuestos') cargarPresupuestosTab(clienteId);
   if (tab === 'productos') cargarProductosTab(clienteId);
   if (tab === 'obras') cargarObrasTab(clienteId);
   if (tab === 'visitas') cargarVisitasTab(clienteId);
+  if (tab === 'fotos') cargarFotosTab(clienteId);
 }
 
 function moneyMon(n, mon){ return (mon && mon !== 'ARS' ? mon + ' ' : '') + money(n); }
@@ -815,6 +819,48 @@ async function cargarVisitasTab(id){
       <td>${escapeHtml(v.vendedorNombre || '')}</td>
       <td>${ESTADO_VISITA_LABEL[v.estado] || escapeHtml(v.estado || '')}</td></tr>`).join('') + '</tbody></table>';
   }catch(e){ errTab('visitasContenido', e); }
+}
+// Pestaña Fotos: todas las fotos del cliente (visitas + obras), con la visita/obra a la que corresponden.
+function linkRefFoto(r){
+  const url = r.tipo === 'obra' ? '/admin-obras.html?abrir=obra-' + r.id : '/admin-visitas.html?abrir=visita-' + r.id;
+  const txt = (r.tipo === 'obra' ? 'Obra' : 'Visita') + ' #' + (r.numero == null ? '' : r.numero);
+  return `<a href="${url}" target="_blank" style="text-decoration:underline;white-space:nowrap">${escapeHtml(txt)}</a>`;
+}
+async function cargarFotosTab(id){
+  try{
+    const lista = await traerTab(id, 'fotos', 'fotosContenido');
+    const cont = document.getElementById('fotosContenido'); if (!cont) return;
+    window._fotosCli = lista.map(f => f.data);
+    if (!lista.length) { cont.innerHTML = '<p class="muted">Este cliente todavía no tiene fotos (ni en visitas ni en obras).</p>'; return; }
+    const quien = f => f.origen === 'colocador' ? 'Colocador' + (f.subidaPor ? ' (' + escapeHtml(f.subidaPor) + ')' : '') : (f.origen === 'vendedor' ? 'Vendedor' : '—');
+    cont.innerHTML = `<p class="muted" style="margin-top:0">${lista.length} foto(s). Tocá una foto para verla en grande, o la visita/obra para abrirla.</p>
+      <table><thead><tr><th>Foto</th><th>Corresponde a</th><th>Sacada por</th><th>Fecha</th></tr></thead><tbody>${lista.map((f, i) => `<tr>
+        <td><img src="${escapeHtml(f.data)}" alt="Foto ${i + 1}" loading="lazy" style="width:96px;height:96px;object-fit:cover;border-radius:8px;cursor:zoom-in;display:block" onclick="verFotoCliente(${i})"></td>
+        <td>${f.refs.map(linkRefFoto).join('<br>')}</td>
+        <td class="muted">${quien(f)}</td>
+        <td>${f.fecha ? fechaCorta(f.fecha) : '—'}</td></tr>`).join('')}</tbody></table>`;
+  }catch(e){ errTab('fotosContenido', e); }
+}
+// Visor en grande con flechas (← →) para pasar entre las fotos del cliente.
+function verFotoCliente(i){
+  const fotos = window._fotosCli || []; if (!fotos.length) return;
+  let idx = i;
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:2000;display:flex;align-items:center;justify-content:center';
+  const btn = 'position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.15);color:#fff;border:0;font-size:34px;width:52px;height:72px;border-radius:8px;cursor:pointer';
+  d.innerHTML = `<img style="max-width:90vw;max-height:88vh;border-radius:8px">
+    <div style="position:absolute;bottom:14px;left:0;right:0;text-align:center;color:#fff;font-size:14px"></div>
+    <button style="position:absolute;top:12px;right:16px;background:none;border:0;color:#fff;font-size:30px;cursor:pointer" aria-label="Cerrar">✕</button>
+    ${fotos.length > 1 ? `<button data-dir="-1" style="${btn};left:12px" aria-label="Anterior">‹</button><button data-dir="1" style="${btn};right:12px" aria-label="Siguiente">›</button>` : ''}`;
+  const img = d.querySelector('img'), pie = d.querySelector('div');
+  const mostrar = () => { img.src = fotos[idx]; pie.textContent = (idx + 1) + ' de ' + fotos.length; };
+  const mover = dir => { idx = (idx + dir + fotos.length) % fotos.length; mostrar(); };
+  const cerrar = () => { d.remove(); document.removeEventListener('keydown', teclas); };
+  const teclas = e => { if (e.key === 'Escape') cerrar(); else if (e.key === 'ArrowLeft') mover(-1); else if (e.key === 'ArrowRight') mover(1); };
+  d.onclick = e => { const b = e.target.closest('button[data-dir]'); if (b) { mover(Number(b.dataset.dir)); return; } if (e.target !== img) cerrar(); };
+  document.addEventListener('keydown', teclas);
+  mostrar();
+  document.body.appendChild(d);
 }
 function verFotoObra(src){
   const d = document.createElement('div');

@@ -803,50 +803,94 @@ router.get('/:id/productos', authAdmin, async (req, res) => {
 });
 
 // Obras: ver clienteVinculo.js (se vinculan por clienteId; las viejas, solo si el cliente es el único que coincide).
+async function obrasDelCliente(db, req, c) {
+  const org = filtroOrg(req);
+  // 1) Las ya vinculadas por clienteId.
+  const obras = await db.collection('obras').find(Object.assign({ clienteId: c._id }, org)).toArray();
+  const ya = new Set(obras.map(o => String(o._id)));
+  // 2) Las viejas sin vínculo: se vinculan solo si este cliente es el ÚNICO que coincide
+  //    por nombre/teléfono (si hubiera dos clientes parecidos no se asigna ninguna).
+  const sinVinculo = await db.collection('obras').find(Object.assign({ clienteId: { $exists: false } }, org)).sort({ numero: -1 }).limit(3000).toArray();
+  if (sinVinculo.length) {
+    const clientes = await clientesActivos(db, req.orgId);
+    const nuevas = [];
+    for (const o of sinVinculo) {
+      if (ya.has(String(o._id))) continue;
+      const elegido = elegirClienteUnico(clientes, { nombre: o.cliente && o.cliente.nombre, telefono: o.cliente && o.cliente.telefono });
+      if (elegido && String(elegido) === String(c._id)) { nuevas.push(o); }
+    }
+    if (nuevas.length) {
+      await db.collection('obras').updateMany({ _id: { $in: nuevas.map(o => o._id) } }, { $set: { clienteId: c._id } });
+      obras.push(...nuevas);
+    }
+  }
+  obras.sort((a, b) => (b.numero || 0) - (a.numero || 0));
+  return obras;
+}
+
+// Visitas del cliente (las visitas guardan al cliente como texto): solo las de las que este es el ÚNICO cliente que coincide por nombre/teléfono.
+async function visitasDelCliente(db, req, c, proyeccion, filtroExtra) {
+  const visitas = await db.collection('visitas').find(Object.assign({}, filtroExtra || {}, filtroOrg(req))).project(proyeccion).sort({ fechaHora: -1 }).limit(5000).toArray();
+  const clientes = await clientesActivos(db, req.orgId);
+  return visitas.filter(v => {
+    const el = elegirClienteUnico(clientes, { nombre: v.cliente && v.cliente.nombre, telefono: v.cliente && v.cliente.telefono });
+    return el && String(el) === String(c._id);
+  });
+}
+
 router.get('/:id/obras', authAdmin, async (req, res) => {
   try {
     const lista = await conReintento(async () => {
       const db = await getDb();
       const c = await clienteDeLaOrg(db, req);
-      const org = filtroOrg(req);
-      // 1) Las ya vinculadas por clienteId.
-      const obras = await db.collection('obras').find(Object.assign({ clienteId: c._id }, org)).toArray();
-      const ya = new Set(obras.map(o => String(o._id)));
-      // 2) Las viejas sin vínculo: se vinculan solo si este cliente es el ÚNICO que coincide
-      //    por nombre/teléfono (si hubiera dos clientes parecidos no se asigna ninguna).
-      const sinVinculo = await db.collection('obras').find(Object.assign({ clienteId: { $exists: false } }, org)).sort({ numero: -1 }).limit(3000).toArray();
-      if (sinVinculo.length) {
-        const clientes = await clientesActivos(db, req.orgId);
-        const nuevas = [];
-        for (const o of sinVinculo) {
-          if (ya.has(String(o._id))) continue;
-          const elegido = elegirClienteUnico(clientes, { nombre: o.cliente && o.cliente.nombre, telefono: o.cliente && o.cliente.telefono });
-          if (elegido && String(elegido) === String(c._id)) { nuevas.push(o); }
-        }
-        if (nuevas.length) {
-          await db.collection('obras').updateMany({ _id: { $in: nuevas.map(o => o._id) } }, { $set: { clienteId: c._id } });
-          obras.push(...nuevas);
-        }
-      }
-      obras.sort((a, b) => (b.numero || 0) - (a.numero || 0));
-      return obras;
+      return obrasDelCliente(db, req, c);
     });
     res.json(lista);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
-// Visitas del cliente (las visitas guardan al cliente como texto): se muestran solo si este es el ÚNICO cliente que coincide por nombre/teléfono.
 router.get('/:id/visitas', authAdmin, async (req, res) => {
   try {
     const lista = await conReintento(async () => {
       const db = await getDb();
       const c = await clienteDeLaOrg(db, req);
-      const visitas = await db.collection('visitas').find(Object.assign({}, filtroOrg(req))).project({ numero: 1, cliente: 1, vendedorNombre: 1, fechaHora: 1, estado: 1, obraId: 1, notasEmpleada: 1 }).sort({ fechaHora: -1 }).limit(5000).toArray();
-      const clientes = await clientesActivos(db, req.orgId);
-      return visitas.filter(v => {
-        const el = elegirClienteUnico(clientes, { nombre: v.cliente && v.cliente.nombre, telefono: v.cliente && v.cliente.telefono });
-        return el && String(el) === String(c._id);
-      });
+      return visitasDelCliente(db, req, c, { numero: 1, cliente: 1, vendedorNombre: 1, fechaHora: 1, estado: 1, obraId: 1, notasEmpleada: 1 });
+    });
+    res.json(lista);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Pestaña "Fotos" (15/12/2026, pedido de Mato): todas las fotos del cliente
+// (de sus visitas y de sus obras) en una sola lista, indicando a qué visita u
+// obra corresponde cada una. Las obras heredan las fotos de su visita, así que
+// una misma foto puede estar en las dos: se muestra una sola vez con ambas.
+router.get('/:id/fotos', authAdmin, async (req, res) => {
+  try {
+    const lista = await conReintento(async () => {
+      const db = await getDb();
+      const c = await clienteDeLaOrg(db, req);
+      const [obras, visitas] = await Promise.all([
+        obrasDelCliente(db, req, c),
+        visitasDelCliente(db, req, c, { numero: 1, cliente: 1, fechaHora: 1, vendedorNombre: 1, fotos: 1 }, { 'fotos.0': { $exists: true } })
+      ]);
+      const porFoto = new Map();
+      const agregar = (f, ref, fechaRef) => {
+        const data = (f && typeof f === 'object') ? f.data : f;
+        if (typeof data !== 'string' || !data) return;
+        let item = porFoto.get(data);
+        if (!item) {
+          item = { data, fecha: (f && f.fecha) || fechaRef || null, origen: (f && f.origen) || '', subidaPor: (f && f.colocadorNombre) || '', refs: [] };
+          porFoto.set(data, item);
+        }
+        if (!item.refs.some(r => r.tipo === ref.tipo && r.id === ref.id)) item.refs.push(ref);
+      };
+      for (const v of visitas) {
+        for (const f of (v.fotos || [])) agregar(f, { tipo: 'visita', id: String(v._id), numero: v.numero, vendedor: v.vendedorNombre || '' }, v.fechaHora);
+      }
+      for (const o of obras) {
+        for (const f of (o.fotos || [])) agregar(f, { tipo: 'obra', id: String(o._id), numero: o.numero }, o.fechaVenta);
+      }
+      return [...porFoto.values()].sort((a, b) => new Date(b.fecha || 0) - new Date(a.fecha || 0));
     });
     res.json(lista);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
