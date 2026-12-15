@@ -194,24 +194,44 @@ router.post('/analisis-ia', auth, async (req, res) => {
 });
 // ---- Meta Ads: trae lo invertido por campaña y por mes desde la cuenta publicitaria (Marketing API, solo lectura) ----
 // Variables en Render: META_ADS_TOKEN (token de un usuario del sistema con permiso ads_read) y META_AD_ACCOUNT_ID (el número de la cuenta publicitaria).
-async function traerGastoMeta(db, orgId, meses) {
+function cuentaMeta() {
   const tk = process.env.META_ADS_TOKEN, cuenta = String(process.env.META_AD_ACCOUNT_ID || '').replace(/^act_/, '').replace(/\D/g, '');
   if (!tk || !cuenta) { const e = new Error('Falta conectar Meta Ads: cargá META_ADS_TOKEN y META_AD_ACCOUNT_ID en Render.'); e.status = 400; throw e; }
   const base = process.env.WA_GRAPH_BASE || ('https://graph.facebook.com/' + (process.env.WA_GRAPH_VERSION || 'v23.0'));
-  const desde = meses[0] + '-01', hasta = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
-  let url = base + '/act_' + cuenta + '/insights?level=campaign&fields=campaign_name,spend&time_increment=monthly&limit=500&time_range=' + encodeURIComponent(JSON.stringify({ since: desde, until: hasta })) + '&access_token=' + encodeURIComponent(tk);
-  const filas = []; let paginas = 0;
-  while (url && paginas++ < 20) {
+  return { tk, cuenta, base };
+}
+// GET a la cuenta publicitaria, siguiendo todas las páginas.
+async function graphMeta(ruta, params) {
+  const { tk, cuenta, base } = cuentaMeta();
+  const u = new URL(base + '/act_' + cuenta + ruta); Object.entries(Object.assign({ limit: 500 }, params || {})).forEach(([k, v]) => u.searchParams.set(k, v)); u.searchParams.set('access_token', tk);
+  let url = u.toString(); const filas = []; let paginas = 0;
+  while (url && paginas++ < 30) {
     const r = await fetch(url, { signal: AbortSignal.timeout(30000) }); const d = await r.json().catch(() => ({}));
-    if (!r.ok) { const e = new Error('Meta respondió: ' + ((d.error && d.error.message) || r.status)); e.status = 502; throw e; }
+    if (!r.ok) { const e = new Error('Meta respondió: ' + ((d.error && (d.error.error_user_msg || d.error.message)) || r.status)); e.status = 502; e.meta = d.error || null; throw e; }
     filas.push(...(d.data || [])); url = d.paging && d.paging.next || null;
   }
+  return filas;
+}
+// Insights: por defecto Meta no devuelve lo de campañas borradas o archivadas, pero el Administrador de anuncios sí las suma;
+// se piden todos los estados (si la versión de la API rechaza el filtro, se pide sin filtro).
+const ESTADOS_CAMPANA = ['ACTIVE', 'PAUSED', 'DELETED', 'ARCHIVED', 'IN_PROCESS', 'WITH_ISSUES'];
+async function insightsMeta(params) {
+  try { return await graphMeta('/insights', Object.assign({ filtering: JSON.stringify([{ field: 'campaign.effective_status', operator: 'IN', value: ESTADOS_CAMPANA }]) }, params)); }
+  catch (e) { if (e.status === 502 && e.meta && e.meta.code === 100) return graphMeta('/insights', params); throw e; }
+}
+async function traerGastoMeta(db, orgId, meses) {
+  const desde = meses[0] + '-01', hasta = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  const filas = await insightsMeta({ level: 'campaign', fields: 'campaign_id,campaign_name,spend', time_increment: 'monthly', time_range: JSON.stringify({ since: desde, until: hasta }) });
   const col = db.collection('meta_ads_gasto'); const ahora = new Date(); const vistos = new Set();
   for (const f of filas) {
     const mes = String(f.date_start || '').slice(0, 7); const monto = Number(f.spend) || 0; if (!/^\d{4}-\d{2}$/.test(mes)) continue;
     const campana = String(f.campaign_name || '').slice(0, 200); vistos.add(mes + '|' + campana);
-    await col.updateOne({ orgId, mes, campana, origen: 'meta' }, { $set: { monto, updatedAt: ahora }, $setOnInsert: { createdAt: ahora } }, { upsert: true });
+    await col.updateOne({ orgId, mes, campana, origen: 'meta' }, { $set: { monto, campanaId: String(f.campaign_id || ''), updatedAt: ahora }, $setOnInsert: { createdAt: ahora } }, { upsert: true });
   }
+  // Lo que ya no figura en Meta para esos meses (campaña renombrada o sin gasto) se borra, para no sumarlo dos veces.
+  const viejos = await col.find({ orgId, origen: 'meta', mes: { $in: meses } }).project({ mes: 1, campana: 1 }).toArray();
+  const sobran = viejos.filter(g => !vistos.has(g.mes + '|' + g.campana)).map(g => g._id);
+  if (sobran.length) await col.deleteMany({ _id: { $in: sobran } });
   return { campanasMes: filas.length, meses: [...new Set([...vistos].map(x => x.split('|')[0]))].length };
 }
 function ultimos12Meses() {
@@ -243,11 +263,11 @@ async function sincronizarMetaYRegistrar(db, orgId) {
     throw e;
   }
 }
-// Una vez por día (se dispara al abrir el Resumen y cada 30 min en segundo plano), para la sucursal de META_ADS_ORG_ID (o BOT_ORG_ID).
+// Cada 3 horas (se dispara al abrir el Resumen y cada 30 min en segundo plano), para la sucursal de META_ADS_ORG_ID (o BOT_ORG_ID).
 async function sincronizacionDiariaMeta(db) {
   if (!process.env.META_ADS_TOKEN || !process.env.META_AD_ACCOUNT_ID) return;
   const org = process.env.META_ADS_ORG_ID || process.env.BOT_ORG_ID; if (!/^[0-9a-f]{24}$/i.test(org || '')) return;
-  const corte = new Date(Date.now() - 20 * 3600000);
+  const corte = new Date(Date.now() - 3 * 3600000); // cada 3 h, para que el mes en curso no quede atrasado
   try { const r = await db.collection('configuracion').updateOne({ _id: SYNC_ID, $or: [{ intentoAt: { $exists: false } }, { intentoAt: { $lt: corte } }] }, { $set: { intentoAt: new Date() } }, { upsert: true }); if (!r.modifiedCount && !r.upsertedCount) return; } catch (e) { return; } // otro proceso ya la tomó (o la hizo hace poco)
   try { await sincronizarMetaYRegistrar(db, new ObjectId(org)); } catch (e) { console.error('[mesa] sync Meta Ads:', e.message); }
 }
@@ -268,6 +288,79 @@ router.get('/gasto-ads/estado', auth, async (req, res) => {
     res.json({ conectado, ultimaSync: e.okAt || null, error: e.error || null, tokenVenceAt: e.tokenVenceAt || null, tokenValido: e.tokenValido !== false,
       diasToken: e.tokenVenceAt ? Math.floor((new Date(e.tokenVenceAt) - Date.now()) / 86400000) : null });
   } catch (x) { res.json({ conectado }); }
+});
+// ---- Campañas de Meta Ads del período elegido en el Resumen, como las muestra el Administrador de anuncios ----
+// Se consulta en vivo (con 10 min de memoria por período) y se cruza con los leads del sistema: por id de anuncio (los que
+// escribieron desde un anuncio a WhatsApp) y, si no, por nombre de campaña o de anuncio (los que vinieron de Azuite).
+const cacheMeta = new Map();
+async function memoMeta(clave, minutos, fn, refrescar) {
+  const c = cacheMeta.get(clave); if (!refrescar && c && c.vence > Date.now()) return c.valor;
+  const valor = await fn(); cacheMeta.set(clave, { valor, vence: Date.now() + minutos * 60000 });
+  if (cacheMeta.size > 60) cacheMeta.delete(cacheMeta.keys().next().value);
+  return valor;
+}
+const nrmCamp = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const ACCION_MENSAJES = ['onsite_conversion.messaging_conversation_started_7d', 'onsite_conversion.total_messaging_connection'];
+function accion(lista, tipos) { for (const t of tipos) { const a = (lista || []).find(x => x.action_type === t); if (a) return Number(a.value) || 0; } return 0; }
+const fechaOk = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+router.get('/meta-campanas', auth, async (req, res) => {
+  try {
+    const db = await getDb(); const f = filtroOrg(req);
+    const hoy = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+    const todo = !fechaOk(req.query.desde); const desde = todo ? null : String(req.query.desde); const hasta = fechaOk(req.query.hasta) ? String(req.query.hasta) : hoy;
+    const refrescar = req.query.refrescar === '1';
+    // 1) leads del período agrupados por campaña y anuncio, con lo que compraron después de escribir
+    const m = Object.assign({}, f); if (!todo) m.creadoOrigen = { $gte: new Date(desde + 'T00:00:00-03:00'), $lte: new Date(hasta + 'T23:59:59-03:00') };
+    const grupos = await db.collection('leads_whatsapp').aggregate([
+      { $match: m },
+      { $lookup: { from: 'ventas', let: { cid: '$clienteId', desde: '$creadoOrigen', org: '$orgId' },
+          pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$clienteId', '$$cid'] }, { $eq: ['$orgId', '$$org'] }, { $gte: ['$fecha', '$$desde'] }, { $ne: ['$estado', 'anulada'] }] } } }, { $project: { total: 1, moneda: 1 } }], as: 'v' } },
+      { $addFields: { v: { $cond: [{ $eq: [{ $ifNull: ['$clienteId', null] }, null] }, [], '$v'] } } },
+      { $group: { _id: { c: '$campana', a: '$anuncio' }, leads: { $sum: 1 }, clientes: { $sum: { $cond: [{ $ne: ['$clienteId', null] }, 1, 0] } },
+          compraron: { $sum: { $cond: [{ $gt: [{ $size: '$v' }, 0] }, 1, 0] } },
+          montoARS: { $sum: { $reduce: { input: '$v', initialValue: 0, in: { $add: ['$$value', { $cond: [{ $eq: ['$$this.moneda', 'USD'] }, 0, { $ifNull: ['$$this.total', 0] }] }] } } } },
+          montoUSD: { $sum: { $reduce: { input: '$v', initialValue: 0, in: { $add: ['$$value', { $cond: [{ $eq: ['$$this.moneda', 'USD'] }, { $ifNull: ['$$this.total', 0] }, 0] }] } } } } } }
+    ]).toArray();
+    // 2) Meta: campañas del período (gasto, impresiones, mensajes) + estado + a qué campaña pertenece cada anuncio
+    const conectado = !!(process.env.META_ADS_TOKEN && process.env.META_AD_ACCOUNT_ID); let campanas = [], errorMeta = null; const anuncioA = new Map(), nombreA = new Map(), nombreId = new Map(), estado = new Map();
+    if (conectado) {
+      try {
+        const rango = todo ? { date_preset: 'maximum' } : { time_range: JSON.stringify({ since: desde, until: hasta }) };
+        const [ins, est, ads] = await Promise.all([
+          memoMeta('ins|' + (todo ? 'max' : desde + '|' + hasta), 10, () => insightsMeta(Object.assign({ level: 'campaign', fields: 'campaign_id,campaign_name,objective,spend,impressions,reach,clicks,inline_link_clicks,actions' }, rango)), refrescar),
+          memoMeta('estados', 10, () => graphMeta('/campaigns', { fields: 'id,name,effective_status' }), refrescar).catch(() => []),
+          memoMeta('anuncios', 60, () => insightsMeta({ level: 'ad', fields: 'ad_id,ad_name,campaign_id,campaign_name', date_preset: 'maximum' }), refrescar).catch(() => [])
+        ]);
+        est.forEach(c => { estado.set(String(c.id), c.effective_status); nombreId.set(String(c.id), c.name || ''); });
+        for (const a of ads) { anuncioA.set(String(a.ad_id), String(a.campaign_id)); if (a.ad_name) nombreA.set(nrmCamp(a.ad_name), String(a.campaign_id)); if (a.campaign_name) { nombreA.set(nrmCamp(a.campaign_name), String(a.campaign_id)); nombreId.set(String(a.campaign_id), a.campaign_name); } }
+        const porId = new Map();
+        for (const r of ins) { const id = String(r.campaign_id); const e = porId.get(id) || { id, nombre: r.campaign_name || '', estado: estado.get(id) || '', objetivo: r.objective || '', gasto: 0, impresiones: 0, alcance: 0, clics: 0, mensajes: 0 };
+          e.gasto += Number(r.spend) || 0; e.impresiones += Number(r.impressions) || 0; e.alcance += Number(r.reach) || 0; e.clics += Number(r.inline_link_clicks || r.clicks) || 0; e.mensajes += accion(r.actions, ACCION_MENSAJES); porId.set(id, e);
+          nombreA.set(nrmCamp(r.campaign_name), id); nombreId.set(id, r.campaign_name || ''); }
+        campanas = [...porId.values()];
+      } catch (e) { errorMeta = e.message; }
+    }
+    // 3) cruce leads ↔ campaña de Meta
+    const porId = new Map(campanas.map(c => [c.id, Object.assign(c, { leads: 0, clientes: 0, compraron: 0, montoARS: 0, montoUSD: 0 })]));
+    const sinVincular = new Map(), alias = {};
+    const suma = (e, g) => { (e.claves = e.claves || []).length < 60 && e.claves.push([g._id.c || '', g._id.a || '']); e.leads += g.leads; e.clientes += g.clientes; e.compraron += g.compraron; e.montoARS += g.montoARS; e.montoUSD += g.montoUSD; };
+    for (const g of grupos) {
+      const c = String(g._id.c || ''), a = String(g._id.a || '');
+      const id = anuncioA.get(a) || nombreA.get(nrmCamp(c)) || nombreA.get(nrmCamp(a)) || null;
+      if (id) {
+        if (!porId.has(id)) { porId.set(id, { id, nombre: nombreId.get(id) || c || 'Campaña ' + id, estado: estado.get(id) || '', objetivo: '', gasto: 0, impresiones: 0, alcance: 0, clics: 0, mensajes: 0, leads: 0, clientes: 0, compraron: 0, montoARS: 0, montoUSD: 0, sinGastoEnPeriodo: true }); }
+        suma(porId.get(id), g);
+      } else { const k = c || '(sin campaña)'; const e = sinVincular.get(k) || { nombre: k, leads: 0, clientes: 0, compraron: 0, montoARS: 0, montoUSD: 0 }; suma(e, g); sinVincular.set(k, e); }
+    }
+    // alias nombre del lead → campaña de Meta, con todos los leads (no solo los del período), para ubicar las oportunidades del CRM
+    const pares = await db.collection('leads_whatsapp').aggregate([{ $match: Object.assign({ campana: { $nin: [null, ''] } }, f) }, { $group: { _id: { c: '$campana', a: '$anuncio' } } }, { $limit: 5000 }]).toArray();
+    const nombreCamp = id => (porId.get(id) || {}).nombre || nombreId.get(id) || '';
+    for (const p of pares) { const c = String(p._id.c || ''), a = String(p._id.a || ''); const id = anuncioA.get(a) || nombreA.get(nrmCamp(c)) || nombreA.get(nrmCamp(a)); if (id && nombreCamp(id) && !alias[nrmCamp(c)]) alias[nrmCamp(c)] = nombreCamp(id); }
+    const red = n => Math.round(n);
+    const items = [...porId.values()].map(c => Object.assign(c, { gasto: red(c.gasto), montoARS: red(c.montoARS), montoUSD: red(c.montoUSD), costoMensaje: c.mensajes ? red(c.gasto / c.mensajes) : 0, costoLead: c.leads ? red(c.gasto / c.leads) : 0 }))
+      .sort((x, y) => (y.gasto - x.gasto) || (y.leads - x.leads));
+    res.json({ conectado, errorMeta, desde: desde || null, hasta, items, sinVincular: [...sinVincular.values()].map(e => Object.assign(e, { montoARS: red(e.montoARS), montoUSD: red(e.montoUSD) })).sort((x, y) => y.leads - x.leads), alias, at: new Date() });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 // Lo que se gastó en Meta Ads por mes (se carga a mano desde el Resumen; después se puede traer solo de la cuenta publicitaria).
 router.put('/gasto-ads', auth, async (req, res) => {

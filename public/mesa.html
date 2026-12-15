@@ -392,12 +392,15 @@ async function detCampana(camp, tipo){
     if (['abiertas','ganadas','perdidas'].includes(tipo)){
       const per = $('rper') ? $('rper').value : 'mes';
       const desde = per==='7' ? Date.now()-7*864e5 : per==='30' ? Date.now()-30*864e5 : per==='mes' ? new Date(new Date(Date.now()-3*3600000).toISOString().slice(0,7)+'-01T03:00:00Z').getTime() : 0;
-      const base = ITEMS.filter(l=>(F==='todas'||mio(l)) && (l.campana||'(sin campaña)')===camp);
+      const base = ITEMS.filter(l=>(F==='todas'||mio(l)) && campDe(l)===camp);
       const L = tipo==='abiertas' ? base.filter(l=>!l.cierre) : base.filter(l=>l.cierre && new Date(l.cierre.at)>=desde && (tipo==='ganadas' ? l.cierre.estado==='ganada' : !['ganada','consulta'].includes(l.cierre.estado)));
       abreDetCamp(tit, L.length ? `<table class="rt"><thead><tr><th>Cliente</th><th>Teléfono</th><th>Asesor</th><th>Valor</th><th></th></tr></thead><tbody>${L.map(l=>`<tr><td>${esc(l.nombre)}</td><td>${esc(l.tel||'')}</td><td>${esc(l.asesorNombre||'—')}</td><td>${l.valor?money(l.valor):'—'}</td><td><button class="btn" onclick="cierraDetCamp();abrir('${esc(l.id)}')">Abrir</button></td></tr>`).join('')}</tbody></table>` : '<div class="tip">No hay nadie en esta categoría para el período elegido.</div>');
       return;
     }
-    const d = await api('/api/leads/campanas/detalle?campana='+encodeURIComponent(camp)+'&tipo='+tipo, {headers:H()});
+    const per = $('rper') ? $('rper').value : 'mes'; const row = CROWS.get(camp);
+    const ext = (row && row.claves && row.claves.length ? '&claves='+encodeURIComponent(JSON.stringify(row.claves)) : '') + (per==='todo' ? '' : '&desde='+desdeStr(per)+'&hasta='+diaAR(Date.now()));
+    if (row && row.meta && !(row.claves||[]).length) { abreDetCamp(tit, '<div class="tip">No hay leads de esta campaña en el período elegido.</div>'); return; }
+    const d = await api('/api/leads/campanas/detalle?campana='+encodeURIComponent(camp)+'&tipo='+tipo+ext, {headers:H()});
     const it = d.items||[];
     abreDetCamp(tit, it.length ? `<table class="rt"><thead><tr><th>Nombre</th><th>Teléfono</th><th>Escribió</th>${tipo==='leads'?'<th>Estado</th>':'<th>Compras</th>'}<th></th></tr></thead><tbody>${it.map(x=>{
       const crm = ITEMS.find(l=>T10(l.tel)===T10(x.telefono) && T10(x.telefono));
@@ -420,15 +423,17 @@ function pintarResumen(){
   const tmp = [['caliente','Caliente','var(--hot)'],['tibio','Tibio','var(--warm)'],['frio','Frío','var(--cold)']].map(([k,n,c])=>({k:n,c,n:ab.filter(l=>l.temperatura===k).length,v:sv(ab.filter(l=>l.temperatura===k))}));
   const ases = [...new Set(base.map(l=>l.asesorNombre||'Sin asignar'))].map(a=>{ const m = base.filter(l=>(l.asesorNombre||'Sin asignar')===a), o = m.filter(l=>!l.cierre), g = m.filter(l=>l.cierre&&l.cierre.estado==='ganada'&&new Date(l.cierre.at)>=desde), p = m.filter(l=>l.cierre&&!['ganada','consulta'].includes(l.cierre.estado)&&new Date(l.cierre.at)>=desde);
     return {a, ab:o.length, hoy:o.filter(l=>l.columna==='hoy').length, sd:o.filter(l=>l.sinDec).length, s24:o.filter(l=>l.sin24).length, g:g.length, p:p.length, vg:sv(g)}; }).sort((x,y)=>y.ab-x.ab);
-  const cm = new Map((CAMPS||[]).map(x=>[x.nombre,{k:x.nombre,leads:x.leads,clientes:x.clientes,compraron:x.compraron,montoARS:x.montoARS,montoUSD:x.montoUSD,ab:0,g:0,p:0,vj:0}]));
-  base.forEach(l=>{ const k = l.campana||'(sin campaña)'; if (!cm.has(k)) cm.set(k,{k,leads:0,clientes:0,compraron:0,montoARS:0,montoUSD:0,ab:0,g:0,p:0,vj:0}); const e = cm.get(k);
+  // Campañas: las de Meta Ads del período (como en el Administrador de anuncios) + los leads que no se pudieron vincular a ninguna.
+  const MC = (MCAMP && MCAMP.per===per) ? MCAMP : null; const cm = new Map(); const cero = {leads:0,clientes:0,compraron:0,montoARS:0,montoUSD:0,ab:0,g:0,p:0,vj:0};
+  if (MC){ (MC.items||[]).forEach(x=>cm.set(x.nombre, Object.assign({}, cero, x, {k:x.nombre, meta:true, inv:x.gasto}))); (MC.sinVincular||[]).forEach(x=>{ if (!cm.has(x.nombre)) cm.set(x.nombre, Object.assign({}, cero, x, {k:x.nombre, meta:false, inv:0})); }); }
+  base.forEach(l=>{ const k = campDe(l); if (!cm.has(k)) cm.set(k, Object.assign({}, cero, {k, meta:false, inv:0})); const e = cm.get(k);
     if (!l.cierre){ e.ab++; e.vj+=l.valor||0; } else if (new Date(l.cierre.at)>=desde){ if (l.cierre.estado==='ganada') e.g++; else if (l.cierre.estado!=='consulta') e.p++; } });
-  const nrm = x => String(x||'').toLowerCase().replace(/\s+/g,' ').trim(); const invm = new Map((EVOX.camp||[]).map(c=>[nrm(c.campana), c.monto])); cm.forEach(e=>{ e.inv = invm.get(nrm(e.k))||0; });
-  const camp = [...cm.values()].sort((a,b)=>(b.montoARS-a.montoARS)||(b.leads-a.leads)||(b.ab-a.ab));
+  CROWS = cm;
+  const camp = [...cm.values()].filter(r=>r.meta||r.leads||r.ab||r.g||r.p).sort((a,b)=>(b.meta-a.meta)||((b.inv||0)-(a.inv||0))||(b.leads-a.leads)||(b.ab-a.ab));
   SNAP = { periodo: ({mes:'este mes','7':'últimos 7 días','30':'últimos 30 días',todo:'todo el historial'})[per], alcance: F==='todas'?'toda la sucursal':'mis oportunidades y sin asignar',
     abiertas: ab.length, montoEnJuego: sv(ab), porResolverHoy: hoy.length, vencidas: venc.length, sinDecidir: sd.length, masDe24hSinDecidir: s24.length, sinRespuestaDelCliente: sinResp.length, ganadas: gan.length, montoGanado: sv(gan), perdidas: perd.length, montoPerdido: sv(perd),
     porEtapa: etp.map(e=>({etapa:e.k,cantidad:e.n,monto:e.v})), temperatura: tmp.map(e=>({temp:e.k,cantidad:e.n,monto:e.v})), motivosDePerdida: grp(perd, l=>(l.cierre.motivo||'').replace(/^Perdida: /,'')).map(r=>({motivo:r.k,cantidad:r.n})),
-    productosAbiertas: grp(ab, l=>l.producto).slice(0,10).map(r=>({producto:r.k,cantidad:r.n})), campanas: camp.slice(0,15).map(r=>({campana:r.k,leads:r.leads,yaSonClientes:r.clientes,compraron:r.compraron,vendidoARS:r.montoARS,invertidoMetaARS:r.inv,abiertasCRM:r.ab,ganadas:r.g,perdidas:r.p})),
+    productosAbiertas: grp(ab, l=>l.producto).slice(0,10).map(r=>({producto:r.k,cantidad:r.n})), campanas: camp.slice(0,15).map(r=>({campana:r.k,estadoMeta:r.estado||'',invertidoMetaARS:r.inv,impresiones:r.impresiones||0,clics:r.clics||0,mensajesIniciadosMeta:r.mensajes||0,leads:r.leads,yaSonClientes:r.clientes,compraron:r.compraron,vendidoARS:r.montoARS,abiertasCRM:r.ab,ganadas:r.g,perdidas:r.p})),
     vendedores: ases.map(r=>({vendedor:r.a,abiertas:r.ab,enHoy:r.hoy,sinDecidir:r.sd,masDe24hSinDecidir:r.s24,ganadas:r.g,perdidas:r.p,montoGanado:r.vg})),
     consultas: RESL ? { total: RESL.total, porCanal: (RESL.porCanal||[]).map(x=>({canal:x.nombre,leads:x.leads})), porFuente: (RESL.porFuente||[]).map(x=>({fuente:x.nombre,leads:x.leads})), porDia: (RESL.porDia||[]).map(x=>[x.nombre,x.leads]) } : null,
     evolucionMensual: (EVO||[]).map(m=>({mes:m.mes,consultas:m.leads,consultasMetaAds:m.leadsMeta,inversionMetaAdsARS:m.gastoAds,presupuestos:m.presupuestos,montoPresupuestado:m.monto,aprobados:m.aprobados,montoAprobado:m.montoAprobado})) };
@@ -474,14 +479,15 @@ function pintarResumen(){
       ${graficoAds(ms)}
       <div class="err" id="gadsErr"></div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0 8px">${ADSCON?'<button class="btn sm pri" id="adsSync">⬇ Traer de Meta Ads</button>'+adsEstadoTxt()+'<span class="tip">Trae lo invertido por campaña y por mes de la cuenta publicitaria. Los meses traídos de Meta no se editan a mano.</span>':'<span class="tip">Cargá lo gastado en Meta Ads cada mes (en pesos, como figura en la cuenta publicitaria). Para que se traiga solo, falta conectar la cuenta publicitaria (ver la guía del asistente).</span>'}</div>
       <details class="mm" ${ADSCON?'':'open'}><summary>Cargar o corregir la inversión mes a mes</summary><div class="gads">${ms.map(m=>`<label><span>${['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][+m.mes.slice(5)-1]} ${m.mes.slice(2,4)}</span><input type="number" min="0" step="1" data-mes="${m.mes}" value="${m.gastoAds||''}" placeholder="0" ${EVOX.meta&&EVOX.meta.includes(m.mes)?'disabled title="Viene de Meta Ads"':''}></label>`).join('')}</div></details></div></div>`; })()}
-   <div class="rg"><div class="bx" data-w="campanas" data-t="Campañas de Meta Ads" style="grid-column:1/-1"><h3>Campañas de Meta Ads</h3><div style="overflow:auto"><table class="rt"><thead><tr><th>Campaña</th><th>Leads</th><th>Ya son clientes</th><th>Compraron</th><th>Invertido</th><th>Vendido (ARS)</th><th>Abiertas en CRM</th><th>Ganadas</th><th>Perdidas</th><th>En juego</th></tr></thead><tbody>${camp.map(r=>{ const cl = (t,n)=> n ? `<a href="javascript:void(0)" class="cdet" data-c="${esc(r.k)}" data-t="${t}" title="Ver quiénes son" style="text-decoration:underline dotted;cursor:pointer;color:inherit">${n}</a>` : n; return `<tr><td title="${esc(r.k)}">${esc(r.k)}</td><td>${cl('leads',r.leads)}</td><td>${cl('clientes',r.clientes)}</td><td>${cl('compraron',r.compraron)}</td><td>${r.inv?money(r.inv):'—'}</td><td>${money(r.montoARS)}${r.montoUSD?` + US$ ${r.montoUSD.toLocaleString('es-AR')}`:''}</td><td>${cl('abiertas',r.ab)}</td><td>${cl('ganadas',r.g)}</td><td>${cl('perdidas',r.p)}</td><td>${money(r.vj)}</td></tr>`; }).join('')||'<tr><td colspan="10" class="tip">Sin datos de campañas todavía.</td></tr>'}</tbody></table></div><div class="tip" style="margin-top:6px">Leads, clientes y ventas vienen de los leads cargados (Azuite y WhatsApp): "Compraron" cuenta clientes con una venta posterior a su primer mensaje. Abiertas, ganadas y perdidas son del CRM. "(sin campaña)" = contacto directo u orgánico.</div></div></div>
+   <div class="rg"><div class="bx" data-w="campanas" data-t="Campañas de Meta Ads" style="grid-column:1/-1"><h3>Campañas de Meta Ads · ${esc(({mes:'este mes','7':'últimos 7 días','30':'últimos 30 días',todo:'todo el historial'})[per])}</h3>${campTabla(camp, MC)}</div></div>
 </div>
    </div>`;
   v_gads();
   aplicarOcultos();
   $('rai').onclick = analizarIA; const xa = $('aix'); if (xa) xa.onclick = () => { AIR = null; pintarResumen(); };
   $('rper').value = per;
-  $('rper').onchange = cargarCamps;
+  $('rper').onchange = () => { pintarResumen(); cargarCamps(); };
+  const cr = $('campRef'); if (cr) cr.onclick = () => { cr.disabled = true; cr.textContent = 'Actualizando…'; cargarCamps({refrescar:true}); };
   $('v-res').querySelectorAll('.aten button').forEach(b=>b.onclick=()=>{ setV('tablero'); abrir(b.dataset.id); });
 }
 function bloqueIA(){
@@ -831,11 +837,11 @@ function pintarFicha(l){
 }
 
 /* ---- ventana emergente (presupuestos) ---- */
-let POP = null, ADJ = null, CAMPS = null;
+let POP = null, ADJ = null, MCAMP = null, ALIAS = {}, CROWS = new Map();
 function adsEstadoTxt(){
   const e=ADSEST||{}; if(!e.conectado) return '';
   const f=d=>new Date(d).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-  let t='<span class="tip">Se actualiza solo cada día'+(e.ultimaSync?' · última: '+f(e.ultimaSync):'')+'</span>';
+  let t='<span class="tip">Se actualiza solo cada 3 horas'+(e.ultimaSync?' · última: '+f(e.ultimaSync):'')+'</span>';
   if(e.error) t+='<span class="tip" style="color:#b91c1c">⚠ Último intento falló: '+String(e.error).replace(/[<&]/g,'')+'</span>';
   if(e.tokenValido===false) t+='<span class="tip" style="color:#b91c1c">⚠ El token ya no sirve: generá uno nuevo y cargalo en Render (META_ADS_TOKEN).</span>';
   else if(e.diasToken!=null&&e.diasToken<=7) t+='<span class="tip" style="color:#b45309">⚠ El token vence '+(e.diasToken<=0?'hoy':'en '+e.diasToken+' día'+(e.diasToken===1?'':'s'))+'.</span>';
@@ -844,13 +850,37 @@ function adsEstadoTxt(){
 let RESL = null, EVO = null, SNAP = null, AIR = null, EVOX = {}, ADSCON = null, ADSEST = null;
 const diaAR = ms => new Date(ms-3*3600000).toISOString().slice(0,10);
 function desdeStr(per){ return per==='7' ? diaAR(Date.now()-6*864e5) : per==='30' ? diaAR(Date.now()-29*864e5) : per==='mes' ? diaAR(Date.now()).slice(0,8)+'01' : diaAR(Date.now()-89*864e5); }
-async function cargarCamps(){
-  const per = $('rper') ? $('rper').value : 'mes';
-  try{ CAMPS = (await api('/api/leads/campanas', {headers:H()})).items; }catch(e){ CAMPS = CAMPS||[]; }
-  try{ RESL = await api('/api/leads/resumen?desde='+desdeStr(per), {headers:H()}); RESL.per = per; }catch(e){ RESL = RESL||null; }
-  try{ const ev = await api('/api/mesa/evolucion', {headers:H()}); EVO = ev.meses; EVOX = {camp: ev.gastoPorCampana||[], meta: ev.mesesDeMeta||[]}; }catch(e){ EVO = EVO||null; }
-  try{ ADSEST = await api('/api/mesa/gasto-ads/estado', {headers:H()}); ADSCON = ADSEST.conectado; }catch(e){}
+let CARGA_N = 0;
+async function cargarCamps(op){
+  const per = $('rper') ? $('rper').value : 'mes'; const n = ++CARGA_N; // si se cambia el período mientras carga, gana el último pedido
+  const mq = (per==='todo' ? '' : 'desde='+desdeStr(per)+'&hasta='+diaAR(Date.now())) + (op&&op.refrescar ? '&refrescar=1' : '');
+  const [rl, ev, est, mc] = await Promise.all([
+    api('/api/leads/resumen?desde='+desdeStr(per), {headers:H()}).catch(()=>null),
+    api('/api/mesa/evolucion', {headers:H()}).catch(()=>null),
+    api('/api/mesa/gasto-ads/estado', {headers:H()}).catch(()=>null),
+    api('/api/mesa/meta-campanas?'+mq, {headers:H()}).catch(e=>({error:e.message}))
+  ]);
+  if (n !== CARGA_N) return;
+  if (rl){ RESL = rl; RESL.per = per; }
+  if (ev){ EVO = ev.meses; EVOX = {camp: ev.gastoPorCampana||[], meta: ev.mesesDeMeta||[]}; }
+  if (est){ ADSEST = est; ADSCON = est.conectado; }
+  MCAMP = Object.assign({}, mc||{}, {per}); ALIAS = (mc && mc.alias) || ALIAS || {};
   if (VISTA==='resumen') pintarResumen();
+}
+const nrmC = x => String(x||'').toLowerCase().replace(/\s+/g,' ').trim();
+// Campaña (como figura en Meta) de una oportunidad del CRM: el lead guarda el título del anuncio o la campaña de Azuite.
+function campDe(l){ const c = l.campana||''; if (!c) return '(sin campaña)'; return ALIAS[nrmC(c)] || c; }
+function campTabla(camp, MC){
+  const num = n => n ? Math.round(n).toLocaleString('es-AR') : '—';
+  const EST = {ACTIVE:['Activa','ok'],PAUSED:['Pausada',''],CAMPAIGN_PAUSED:['Pausada',''],ARCHIVED:['Archivada',''],DELETED:['Eliminada',''],IN_PROCESS:['En proceso',''],WITH_ISSUES:['Con problemas','bad']};
+  const cab = !MC ? '<div class="tip">Cargando campañas…</div>' : MC.error ? `<div class="err" style="display:block">${esc(MC.error)}</div>` : MC.errorMeta ? `<div class="err" style="display:block">No se pudieron traer las campañas de Meta: ${esc(MC.errorMeta)}</div>` : !MC.conectado ? '<div class="tip">La cuenta publicitaria de Meta no está conectada: se muestran solo los leads por campaña.</div>' : '';
+  const pie = MC && MC.at ? `<span class="tip">Datos de Meta de ${new Date(MC.at).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}</span> <button class="btn sm" id="campRef">↻ Actualizar de Meta</button>` : '';
+  const cl = (r,t,n) => n ? `<a href="javascript:void(0)" class="cdet" data-c="${esc(r.k)}" data-t="${t}" title="Ver quiénes son" style="text-decoration:underline dotted;cursor:pointer;color:inherit">${n}</a>` : (n||0);
+  const fila = r => { const e = EST[r.estado]||[r.estado?String(r.estado).toLowerCase():'—','']; return `<tr><td title="${esc(r.k)}">${esc(r.k)}</td><td class="${r.meta?e[1]:''}">${r.meta?esc(e[0]):'<span class="tip">sin vincular</span>'}</td><td>${r.inv?money(r.inv):'—'}</td><td>${num(r.impresiones)}</td><td>${num(r.clics)}</td><td>${num(r.mensajes)}</td><td>${r.costoMensaje?money(r.costoMensaje):'—'}</td><td>${cl(r,'leads',r.leads)}</td><td>${cl(r,'clientes',r.clientes)}</td><td>${cl(r,'compraron',r.compraron)}</td><td>${money(r.montoARS)}${r.montoUSD?` + US$ ${r.montoUSD.toLocaleString('es-AR')}`:''}</td><td>${cl(r,'abiertas',r.ab)}</td><td>${cl(r,'ganadas',r.g)}</td><td>${cl(r,'perdidas',r.p)}</td><td>${money(r.vj)}</td></tr>`; };
+  const tot = camp.filter(r=>r.meta).reduce((a,r)=>({inv:a.inv+(r.inv||0), imp:a.imp+(r.impresiones||0), cli:a.cli+(r.clics||0), msj:a.msj+(r.mensajes||0)}), {inv:0,imp:0,cli:0,msj:0});
+  return `${cab}<div style="overflow:auto"><table class="rt"><thead><tr><th>Campaña</th><th>Estado</th><th>Invertido</th><th>Impresiones</th><th>Clics</th><th title="Conversaciones con mensajes iniciadas, según Meta">Mensajes</th><th>Costo x mensaje</th><th>Leads</th><th>Ya son clientes</th><th>Compraron</th><th>Vendido (ARS)</th><th>Abiertas en CRM</th><th>Ganadas</th><th>Perdidas</th><th>En juego</th></tr></thead><tbody>${camp.map(fila).join('')||'<tr><td colspan="15" class="tip">Sin campañas con datos en este período.</td></tr>'}${tot.inv?`<tr><td>Total Meta</td><td></td><td>${money(tot.inv)}</td><td>${num(tot.imp)}</td><td>${num(tot.cli)}</td><td>${num(tot.msj)}</td><td>${tot.msj?money(tot.inv/tot.msj):'—'}</td><td colspan="8"></td></tr>`:''}</tbody></table></div>
+   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px">${pie}</div>
+   <div class="tip" style="margin-top:6px">Invertido, impresiones, clics y mensajes vienen de Meta para el período elegido (incluye campañas pausadas, archivadas o eliminadas que gastaron en esas fechas). Leads, clientes y ventas son de los leads que entraron en el período (Azuite y WhatsApp), vinculados a la campaña por el anuncio desde el que escribieron. "Sin vincular" = leads cuya campaña no se encontró en Meta; "(sin campaña)" = contacto directo u orgánico. Abiertas, ganadas y perdidas son del CRM.</div>`;
 }
 function graficoAds(ms){
   /* Un solo gráfico: barras = consultas del mes (la parte llena es de Meta Ads), línea = inversión; debajo de cada mes, el costo por consulta */

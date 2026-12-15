@@ -259,6 +259,13 @@ router.get('/campanas/detalle', auth, async (req, res) => {
     const db = await getDb(); const f = filtroOrg(req);
     const nombre = String(req.query.campana || ''); const tipo = ['leads', 'clientes', 'compraron'].includes(req.query.tipo) ? req.query.tipo : 'leads';
     const match = Object.assign({}, f, nombre === '(sin campaña)' ? { $or: [{ campana: null }, { campana: '' }, { campana: { $exists: false } }] } : { campana: nombre });
+    // campaña de Meta: los pares [campaña, anuncio] de los leads que se le asignaron (los manda el Resumen)
+    let claves = null; try { claves = JSON.parse(String(req.query.claves || 'null')); } catch (e) {}
+    if (Array.isArray(claves) && claves.length) { delete match.campana; delete match.$or;
+      match.$or = claves.slice(0, 60).map(k => ({ campana: String((k && k[0]) || '') ? String(k[0]) : { $in: [null, ''] }, anuncio: String((k && k[1]) || '') ? String(k[1]) : { $in: [null, ''] } })); }
+    const fd = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+    if (fd(req.query.desde)) match.creadoOrigen = Object.assign(match.creadoOrigen || {}, { $gte: new Date(req.query.desde + 'T00:00:00-03:00') });
+    if (fd(req.query.hasta)) match.creadoOrigen = Object.assign(match.creadoOrigen || {}, { $lte: new Date(req.query.hasta + 'T23:59:59-03:00') });
     if (tipo !== 'leads') match.clienteId = { $ne: null };
     const filas = await db.collection(COL).aggregate([
       { $match: match },
