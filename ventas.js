@@ -925,7 +925,7 @@ router.get('/con-saldo', authAdmin, async (req, res) => {
     res.json(lista.map(v => {
       const saldo = v.saldoPendiente != null ? v.saldoPendiente : v.total;
       const pendEntrega = (v.items || []).some(it => (it.cantidad || 0) - (it.cantidadEntregada || 0) - (it.cantidadAcreditada || 0) - (it.cantidadCerrada || 0) > 0) && ['pendiente', 'parcialmente_entregada'].includes(v.estado);
-      return { _id: v._id, numero: v.numero, numeroOriginal: v.numeroOriginal || '', letra: v.letra || 'X', tipoComprobante: v.tipoComprobante, fecha: v.fecha, total: v.total, clienteNombre: v.clienteNombre || '',
+      return { _id: v._id, numero: v.numero, numeroOriginal: v.numeroOriginal || '', letra: v.letra || 'X', tipoComprobante: v.tipoComprobante, fecha: v.fecha, total: v.total, clienteNombre: v.clienteNombre || '', cae: v.cae || null,
         saldoPendiente: saldo, acreditable: saldo > 0 ? saldo : Math.max(0, Math.round(((v.total || 0) - (v.totalAcreditado || 0)) * 100) / 100), pendienteEntrega: pendEntrega, moneda: v.moneda || 'ARS' };
     }));
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -990,6 +990,10 @@ router.get('/proximo-numero', authAdmin, async (req, res) => {
 // Convierte una venta cargada como NO fiscal (Comprobante X) en una factura
 // fiscal (A/B según el cliente). Queda con número nuevo de la serie fiscal
 // (el X anterior se guarda en numeroXAnterior) y pendiente de autorizar en ARCA.
+// (15/12/2026, pedido de Mato) También convierte una Nota de Débito X en Nota
+// de Débito fiscal: ARCA exige que se refiera a una factura ya autorizada del
+// mismo cliente, así que usa la factura de origen de la nota (si ya tiene CAE)
+// o la que se elija en body.facturaId; la letra es la de esa factura.
 router.post('/:id/convertir-fiscal', authAdmin, async (req, res) => {
   try {
     const id = toObjectId(req.params.id);
@@ -998,14 +1002,36 @@ router.post('/:id/convertir-fiscal', authAdmin, async (req, res) => {
       const db = await getDb();
       const venta = await db.collection('ventas').findOne(Object.assign({ _id: id }, filtroOrg(req)));
       if (!venta) throw err(404, 'Venta no encontrada');
-      if (venta.estado === 'anulada') throw err(400, 'La venta está anulada.');
+      if (venta.estado === 'anulada') throw err(400, venta.tipoComprobante === 'nota_debito' ? 'La nota está anulada.' : 'La venta está anulada.');
       if (venta.importado) throw err(400, 'Es una venta histórica importada: no se puede convertir.');
-      if (venta.tipoComprobante !== 'comprobante_x' || venta.esFiscal) throw err(400, 'Solo se puede convertir un Comprobante X (no fiscal).');
+      const esND = venta.tipoComprobante === 'nota_debito';
+      if (venta.esFiscal || venta.cae || !(venta.tipoComprobante === 'comprobante_x' || (esND && (venta.letra || 'X') === 'X'))) {
+        throw err(400, 'Solo se puede convertir un Comprobante X o una Nota de Débito X (no fiscales).');
+      }
       const orgVenta = venta.orgId;
       const reqOrg = Object.assign({}, req, { orgId: orgVenta });
       const cliente = await db.collection('clientes').findOne({ _id: venta.clienteId });
       if (!cliente) throw err(400, 'El cliente de la venta ya no existe.');
-      const letra = letraFiscalParaCliente(cliente);
+      let letra = letraFiscalParaCliente(cliente);
+      let factOrigen = null;
+      if (esND) {
+        const pedida = req.body && req.body.facturaId ? toObjectId(req.body.facturaId) : null;
+        const origenId = pedida || venta.comprobanteOrigenId || null;
+        const origen = origenId ? await db.collection('ventas').findOne({ _id: origenId, orgId: orgVenta }) : null;
+        if (pedida && !origen) throw err(400, 'La factura elegida no existe.');
+        const usable = origen && origen.cae && origen.esFiscal && origen.tipoComprobante === 'fiscal' && origen.estado !== 'anulada' && String(origen.clienteId) === String(venta.clienteId);
+        if (!usable) {
+          if (origen && pedida) throw err(400, 'La factura elegida tiene que ser una factura fiscal autorizada por ARCA (con CAE), no anulada y del mismo cliente.');
+          const e = err(400, origen && !origen.cae && origen.tipoComprobante === 'comprobante_x'
+            ? `Esta nota sale de la venta X Nº ${origen.numero}. ARCA exige que una Nota de Débito fiscal se refiera a una factura ya autorizada: convertí primero esa venta a fiscal, o elegí otra factura autorizada del cliente.`
+            : 'ARCA exige que una Nota de Débito fiscal se refiera a una factura ya autorizada (con CAE) del mismo cliente. Elegí a qué factura corresponde.');
+          e.elegirFactura = true;
+          throw e;
+        }
+        factOrigen = origen;
+        letra = origen.letra;
+        if (letra !== 'A' && letra !== 'B') throw err(400, `La factura elegida es letra ${letra}: solo se pueden emitir notas A o B.`);
+      }
       const cfgFiscal = await emisionFiscal.getConfig(db, orgVenta);
       const incluyeIva = await emisionFiscal.preciosIncluyenIvaDe(db, cfgFiscal, venta.listaPrecioId || null);
       let fiscal;
@@ -1014,28 +1040,32 @@ router.post('/:id/convertir-fiscal', authAdmin, async (req, res) => {
       } catch (eF) { throw err(400, eF.message); }
       const totalNuevo = fiscal.total;
       const diferencia = Math.round((totalNuevo - venta.total) * 100) / 100;
-      const numero = await proximoNumero(db, orgVenta, `fiscal_${letra}`);
+      const numero = await proximoNumero(db, orgVenta, esND ? `nota_debito_${letra}` : `fiscal_${letra}`);
       const ahora = new Date();
       const nuevoSaldo = Math.max(0, Math.round((totalNuevo - (venta.totalCobrado || 0) - (venta.totalAcreditado || 0)) * 100) / 100);
+      const set = {
+        tipoComprobante: esND ? 'nota_debito' : 'fiscal', letra, esFiscal: true, fiscal, numero,
+        numeroXAnterior: venta.numero, total: totalNuevo, saldoPendiente: nuevoSaldo,
+        fiscalEstado: 'pendiente', fiscalMensaje: null, convertidaAFiscalEn: ahora, updatedAt: ahora
+      };
+      if (esND) Object.assign(set, { comprobanteOrigenId: factOrigen._id, comprobanteOrigenNumero: factOrigen.numero, comprobanteOrigenTipo: factOrigen.tipoComprobante, comprobanteOrigenLetra: factOrigen.letra });
       const upd = await db.collection('ventas').updateOne(
-        { _id: id, tipoComprobante: 'comprobante_x', estado: { $ne: 'anulada' } },
-        { $set: {
-          tipoComprobante: 'fiscal', letra, esFiscal: true, fiscal, numero,
-          numeroXAnterior: venta.numero, total: totalNuevo, saldoPendiente: nuevoSaldo,
-          fiscalEstado: 'pendiente', fiscalMensaje: null, convertidaAFiscalEn: ahora, updatedAt: ahora
-        } }
+        { _id: id, tipoComprobante: venta.tipoComprobante, esFiscal: { $ne: true }, cae: { $exists: false }, estado: { $ne: 'anulada' } },
+        { $set: set }
       );
-      if (!upd.modifiedCount) throw err(409, 'La venta cambió mientras se convertía. Probá de nuevo.');
+      if (!upd.modifiedCount) throw err(409, 'El comprobante cambió mientras se convertía. Probá de nuevo.');
       if (Math.abs(diferencia) >= 0.01) {
         await registrarMovimientoCuentaCorriente(db, reqOrg, {
           clienteId: venta.clienteId, clienteNombre: venta.clienteNombre, tipo: diferencia > 0 ? 'debito' : 'credito', monto: Math.abs(diferencia), moneda: venta.moneda || 'ARS',
-          concepto: `Conversión a factura fiscal (venta X Nº ${venta.numero} → ${letra} Nº ${numero}): ajuste de IVA`, origen: 'venta', ventaId: id
+          concepto: esND
+            ? `Conversión a nota de débito fiscal (ND X Nº ${venta.numero} → ND ${letra} Nº ${numero}): ajuste de IVA`
+            : `Conversión a factura fiscal (venta X Nº ${venta.numero} → ${letra} Nº ${numero}): ajuste de IVA`, origen: 'venta', ventaId: id
         });
       }
       return db.collection('ventas').findOne({ _id: id });
     });
     res.json(await autorizarAlGuardar(Object.assign({}, req, { orgId: resultado.orgId }), resultado));
-  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  } catch (e) { res.status(e.status || 500).json({ error: e.message, elegirFactura: !!e.elegirFactura }); }
 });
 
 // Vendedores que figuran en las ventas de la sucursal (para el filtro del listado): incluye a los de ventas migradas que ya no son usuarios.

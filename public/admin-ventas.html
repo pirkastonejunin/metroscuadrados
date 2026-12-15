@@ -1946,6 +1946,7 @@ function verDetalle(id){
           ${(v.tipoComprobante === 'fiscal' || v.tipoComprobante === 'comprobante_x') ? `<button class="btn small secondary" onclick="duplicarVenta('${v._id}')">Duplicar</button>` : ''}
           ${(v.estado !== 'anulada' && (v.tipoComprobante === 'fiscal' || v.tipoComprobante === 'comprobante_x')) ? `<button class="btn small secondary" onclick="generarNotaCreditoDesdeVenta('${v._id}')">Generar Nota de Crédito</button>` : ''}
           ${(v.estado !== 'anulada' && v.tipoComprobante === 'comprobante_x' && !v.esFiscal && !v.importado) ? `<button class="btn small" id="btnConvertirFiscal" onclick="convertirAFiscal('${v._id}')">Convertir a fiscal</button>` : ''}
+          ${(v.estado !== 'anulada' && v.tipoComprobante === 'nota_debito' && !v.esFiscal && !v.cae && (v.letra || 'X') === 'X' && !v.importado) ? `<button class="btn small" id="btnConvertirFiscal" onclick="convertirNDAFiscal('${v._id}')">Convertir a fiscal</button>` : ''}
           ${(v.estado !== 'anulada' && v.tipoComprobante === 'comprobante_x' && !v.esFiscal && !v.cae && !v.canceladaPorNota) ? `<button class="btn small secondary" onclick="editarVenta('${v._id}')">Editar venta</button>` : ''}
           ${(v.estado !== 'anulada' && !v.cae) ? `<button class="btn small danger" onclick="anularVenta('${v._id}')">Anular</button>` : ''}
           ${(v.cae && (v.tipoComprobante === 'nota_credito' || v.tipoComprobante === 'nota_debito') && v.estado !== 'anulada') ? `<button class="btn small danger" onclick="generarNotaContraria('${v._id}')">Anular con ${v.tipoComprobante === 'nota_credito' ? 'Nota de Débito' : 'Nota de Crédito'}</button><span class="muted" style="font-size:12px">Con CAE no se borra: se compensa con la nota contraria.</span>` : (v.cae ? `<span class="muted" style="font-size:12px">Con CAE no se anula: corregilo con una Nota de Crédito.</span>` : '')}
@@ -2599,6 +2600,45 @@ async function convertirAFiscal(id){
     alert(e.message);
     if (btn) { btn.disabled = false; btn.textContent = 'Convertir a fiscal'; }
   }
+}
+
+// Nota de Débito X → fiscal (15/12/2026): ARCA exige asociarla a una factura autorizada del cliente. Si la de origen no sirve, se elige.
+async function convertirNDAFiscal(id, facturaId){
+  if (!facturaId && !confirm('¿Convertir esta nota de débito en fiscal?\n\nToma un número nuevo de la serie de Notas de Débito (misma letra que la factura a la que corresponde), se discrimina el IVA y se pide el CAE a ARCA.')) return;
+  const btn = document.getElementById('btnConvertirFiscal');
+  if (btn) { if (btn.disabled) return; btn.disabled = true; btn.textContent = 'Convirtiendo…'; }
+  try{
+    const r = await fetch(BASE + '/' + id + '/convertir-fiscal', {method:'POST', headers: headersAuthJson(), body: JSON.stringify(facturaId ? {facturaId} : {})});
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      if (data.elegirFactura) { if (btn) { btn.disabled = false; btn.textContent = 'Convertir a fiscal'; } return elegirFacturaParaND(id, data.error); }
+      throw new Error(data.error || 'Error');
+    }
+    cerrarModal();
+    if (data.avisoFiscal) alert(data.avisoFiscal);
+    await cargarVentas();
+    verDetalle(id);
+  }catch(e){
+    const el = document.getElementById('ndfErr');
+    if (el) el.textContent = e.message; else alert(e.message);
+    if (btn) { btn.disabled = false; btn.textContent = 'Convertir a fiscal'; }
+  }
+}
+async function elegirFacturaParaND(id, motivo){
+  const n = ventasCache.find(x => x._id === id); if (!n) { alert(motivo); return; }
+  const r = await fetch(BASE + '/con-saldo?todos=1&clienteId=' + n.clienteId, {headers: headersAuth()});
+  const lista = (r.ok ? await r.json() : []).filter(f => f.tipoComprobante === 'fiscal' && f.cae && (f.letra === 'A' || f.letra === 'B'));
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:560px">
+      <span class="close-x" onclick="cerrarModal()">✕</span>
+      <h2>Convertir nota de débito a fiscal</h2>
+      <p class="muted">${escapeHtml(motivo || '')}</p>
+      ${lista.length ? `<label>Factura a la que corresponde la nota</label>
+      <select id="ndfFactura">${lista.map(f => `<option value="${f._id}">Factura ${escapeHtml(f.letra)}-${String(f.numero).padStart(5,'0')} · ${f.fecha ? new Date(f.fecha).toLocaleDateString('es-AR') : ''} · ${money(f.total)}</option>`).join('')}</select>
+      <div class="err" id="ndfErr"></div>
+      <button class="btn" style="margin-top:10px" onclick="convertirNDAFiscal('${id}', document.getElementById('ndfFactura').value)">Convertir</button>`
+      : `<p class="err">${escapeHtml(n.clienteNombre || 'El cliente')} no tiene facturas fiscales autorizadas por ARCA. Convertí primero a fiscal la venta a la que corresponde la nota y después volvé a intentar.</p>`}
+    </div></div>`;
 }
 
 function cambiarVendedorVenta(id){
