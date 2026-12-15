@@ -65,6 +65,10 @@ button{cursor:pointer}
 .res{max-width:1280px;width:100%;margin:0 auto;gap:26px}
 .rh{position:sticky;top:0;z-index:6;background:var(--bg);padding:6px 0 8px;margin-bottom:-8px}
 .rsec{display:flex;flex-direction:column;gap:10px}
+.rtabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:2px 0 0}.rtabs button{border:0;background:none;padding:8px 14px;font-weight:800;font-size:13.5px;color:var(--mute);border-bottom:3px solid transparent;cursor:pointer;margin-bottom:-1px}.rtabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+.rpane{display:flex;flex-direction:column;gap:14px}.rpane[hidden]{display:none}
+.alstrip{display:flex;gap:6px;flex-wrap:wrap}.al{border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:4px 11px;font-size:12px;font-weight:700;cursor:pointer;color:var(--ink)}span.al{cursor:default}.al.bad{border-color:rgba(220,38,38,.35);background:rgba(220,38,38,.07);color:var(--bad)}.al.warn{border-color:rgba(217,119,6,.35);background:rgba(217,119,6,.08);color:#b45309}.al.ok{border-color:rgba(22,163,74,.3);background:rgba(22,163,74,.07);color:#15803d}
+.ctab:not(.mas) .x{display:none}
 .rsh{font-size:15px;font-weight:800;letter-spacing:-.01em;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:0 2px 7px;border-bottom:1px solid var(--line)}.rsh small{font-size:12px;color:var(--mute);font-weight:600}
 .rg{grid-template-columns:repeat(2,minmax(0,1fr))!important}@media (max-width:900px){.rg{grid-template-columns:minmax(0,1fr)!important}}
 .bx h3{text-transform:none!important;letter-spacing:0!important;font-size:13.5px!important;color:var(--ink)!important;margin-bottom:10px!important}
@@ -441,13 +445,16 @@ function pintarResumen(){
     evolucionMensual: (EVO||[]).map(m=>({mes:m.mes,consultas:m.leads,consultasMetaAds:m.leadsMeta,inversionMetaAdsARS:m.gastoAds,presupuestos:m.presupuestos,montoPresupuestado:m.monto,aprobados:m.aprobados,montoAprobado:m.montoAprobado})) };
   const urg = ab.filter(l=>l.convId && (l.esperaCliente||l.sinDec||l.recordar||(l.prox&&l.prox.dias<0))).sort((a,b)=>orden(a)-orden(b)).slice(0,8);
   $('v-res').innerHTML = `<div class="rh"><h2>Cómo venimos</h2><select id="rper" aria-label="Período" style="border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:3px 10px;font-size:12px;font-weight:600"><option value="mes">Este mes</option><option value="7">Últimos 7 días</option><option value="30">Últimos 30 días</option><option value="todo">Todo</option></select><span class="sp"></span><button class="btn sm pri" id="rai">🤖 Analizar con IA</button><button class="btn sm" id="rpers">⚙ Elegir reportes</button></div>${AIR?bloqueIA():''}<div class="bx" id="rpanel" hidden style="padding:10px 14px"></div>
-<div class="rsec"><div class="rsh">Meta Ads: inversión → mensajes → ventas<small>${esc(({mes:'este mes','7':'últimos 7 días','30':'últimos 30 días',todo:'todo el historial'})[per])} · lo invertido y los mensajes vienen de Meta; las ventas, del sistema (cruce por teléfono)</small></div>
+<div class="rtabs">${[['meta','📣 Meta Ads'],['equipo','👥 Equipo comercial'],['consultas','📥 Consultas']].map(([k,t])=>`<button data-tab="${k}" class="${RTAB===k?'on':''}">${t}</button>`).join('')}</div>
+${alertasResumen(hoy, venc, s24)}
+<div class="rpane" data-p="meta" ${RTAB==='meta'?'':'hidden'}><div class="rsec"><div class="tip" style="margin:-2px 2px 0">Lo invertido y los mensajes vienen de Meta; las ventas, del sistema (cruzando el teléfono de cada consulta con los clientes).</div>
    ${metaKpis(camp, MC)}
    ${fatigaBox()}
-   <div class="rg"><div class="bx" data-w="campanas" data-t="Campañas de Meta Ads" style="grid-column:1/-1"><h3>Campañas de Meta Ads · ${esc(({mes:'este mes','7':'últimos 7 días','30':'últimos 30 días',todo:'todo el historial'})[per])}</h3>${campTabla(camp, MC)}</div></div>
+   <div class="rg"><div class="bx" data-w="campanas" data-t="Campañas de Meta Ads" style="grid-column:1/-1"><h3 style="display:flex;align-items:center;gap:8px">Campañas <button class="btn sm" id="campMas" style="margin-left:auto">${CAMPMAS?'Menos columnas':'Más columnas'}</button></h3>${campTabla(camp, MC)}</div></div>
    <div class="rg"><div class="bx" data-w="semanal" data-t="Semana a semana" style="grid-column:1/-1"><h3>Semana a semana (últimas 8 semanas)</h3>${semanalBox()}</div></div>
 </div>
-<div class="rsh" style="margin-top:6px">Trabajo comercial (CRM)<small>lo abierto se ve tal como está hoy; ganadas y perdidas, del período</small></div>
+</div>
+<div class="rpane" data-p="equipo" ${RTAB==='equipo'?'':'hidden'}><div class="tip" style="margin:-2px 2px 0">Lo abierto se ve tal como está hoy; ganadas y perdidas, del período.</div>
    <div class="kp" data-w="kpis" data-t="Números clave">
     <div class="k"><span>Oportunidades abiertas</span><b>${ab.length}</b><small>${money(sv(ab))} en juego</small></div>
     <div class="k ${hoy.length?'bad':'ok'}"><span>Por resolver hoy</span><b>${hoy.length}</b><small>${venc.length?venc.length+' vencidas':'al día'}</small></div>
@@ -456,13 +463,13 @@ function pintarResumen(){
     <div class="k"><span>Perdidas</span><b>${perd.length}</b><small>${money(sv(perd))}</small></div>
     <div class="k"><span>Tasa de cierre</span><b>${pc(gan.length, gan.length+perd.length)}</b><small>ganadas / cerradas</small></div>
    </div>
-<div class="rsec"><div class="rsh">Para atender ahora<small>lo que está pendiente hoy y cómo viene cada vendedor</small></div>
+<div class="rsec">
 <div class="rg">
     <div class="bx" data-w="atencion" data-t="Lo que pide atención ahora" style="grid-column:1/-1"><h3>Lo que pide atención ahora</h3><div class="aten">${urg.map(l=>{ const [t]=aviso(l); return `<button data-id="${esc(l.id)}"><span class="av" style="background:${colorDe(l.nombre)};width:22px;height:22px;font-size:9px;display:grid;place-items:center;border-radius:50%;color:#fff">${esc(iniciales(l.nombre))}</span><b>${esc(l.nombre)}</b><span class="tip">${esc(l.producto||'')}</span><span>${esc(t)}</span></button>`; }).join('')||'<div class="tip">Nada urgente. 👌</div>'}</div></div>
     <div class="bx" data-w="vendedor" data-t="Por vendedor" style="grid-column:1/-1"><h3>Por vendedor</h3><div style="overflow:auto"><table class="rt"><thead><tr><th>Vendedor</th><th>Abiertas</th><th>En Hoy</th><th>Sin decidir</th><th title="Con 24 h o más sin decisión">+24 h</th><th>Ganadas</th><th>Perdidas</th><th>Cierre</th><th>Monto ganado</th></tr></thead><tbody>${ases.map(r=>`<tr><td>${esc(r.a)}</td><td>${r.ab}</td><td>${r.hoy}</td><td class="${r.sd?'bad':''}">${r.sd}</td><td class="${r.s24?'bad':''}">${r.s24}</td><td>${r.g}</td><td>${r.p}</td><td>${pc(r.g,r.g+r.p)}</td><td>${money(r.vg)}</td></tr>`).join('')||'<tr><td colspan="9" class="tip">Sin datos.</td></tr>'}</tbody></table></div></div>
 </div>
 </div>
-<div class="rsec"><div class="rsh">Oportunidades abiertas<small>cómo está el trabajo comercial</small></div>
+<div class="rsec"><div class="rsh">Oportunidades abiertas<small>en qué etapa están y por qué se pierden</small></div>
    <div class="rg">
     <div class="bx" data-w="etapa" data-t="Oportunidades por etapa"><h3>Oportunidades por etapa</h3>${bars(etp)}</div>
     <div class="bx" data-w="temp" data-t="Temperatura"><h3>Temperatura</h3>${bars(tmp)}</div>
@@ -471,7 +478,8 @@ function pintarResumen(){
     <div class="bx" data-w="productos" data-t="Productos más consultados"><h3>Productos más consultados (abiertas)</h3>${bars(grp(ab, l=>l.producto).slice(0,8), 'var(--violet)')}</div>
    </div>
 </div>
-<div class="rsec"><div class="rsh">Consultas que entran<small>por fecha, canal y fuente</small></div>
+</div>
+<div class="rpane" data-p="consultas" ${RTAB==='consultas'?'':'hidden'}><div class="rsec"><div class="rsh">Consultas que entran<small>por fecha, canal y fuente</small></div>
    ${(()=>{ if (!RESL) return '<div class="bx"><h3>Consultas por fecha</h3><div class="tip">Cargando…</div></div>'; const g = graficoDias(RESL, per);
      const bl = (arr,c)=>bars((arr||[]).map(x=>({k:x.nombre,n:x.leads,v:0})),c);
      return `<div class="rg"><div class="bx" data-w="fecha" data-t="Consultas por fecha" style="grid-column:1/-1"><h3>Consultas por fecha${per==='todo'?' (últimos 90 días)':''}</h3><div class="tip" style="margin:-4px 0 6px"><b style="color:var(--ink);font-size:15px">${g.tot}</b> consultas · promedio ${g.prom} por día · máximo ${g.mx} en un día</div>${g.svg}</div>
@@ -490,12 +498,17 @@ function pintarResumen(){
       <details class="mm" ${ADSCON?'':'open'}><summary>Cargar o corregir la inversión mes a mes</summary><div class="gads">${ms.map(m=>`<label><span>${['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][+m.mes.slice(5)-1]} ${m.mes.slice(2,4)}</span><input type="number" min="0" step="1" data-mes="${m.mes}" value="${m.gastoAds||''}" placeholder="0" ${EVOX.meta&&EVOX.meta.includes(m.mes)?'disabled title="Viene de Meta Ads"':''}></label>`).join('')}</div></details></div></div>`; })()}
 
 </div>
+</div>
    </div>`;
   v_gads();
   aplicarOcultos();
   $('rai').onclick = analizarIA; const xa = $('aix'); if (xa) xa.onclick = () => { AIR = null; pintarResumen(); };
   $('rper').value = per;
   $('rper').onchange = () => { pintarResumen(); cargarCamps(); };
+  $('v-res').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ RTAB = b.dataset.tab; try{ localStorage.setItem('crmResTab', RTAB); }catch(e){}
+    $('v-res').querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('on', x===b)); $('v-res').querySelectorAll('.rpane').forEach(p=>p.hidden = p.dataset.p!==RTAB); });
+  const cmb = $('campMas'); if (cmb) cmb.onclick = () => { CAMPMAS = !CAMPMAS; pintarResumen(); };
+  $('v-res').querySelectorAll('[data-ir]').forEach(b=>b.onclick=()=>{ const t = b.dataset.ir; if (t==='tablero') setV('tablero'); else { const x = $('v-res').querySelector('[data-tab="'+t+'"]'); if (x) x.click(); } });
   const cr = $('campRef'); if (cr) cr.onclick = () => { cr.disabled = true; cr.textContent = 'Actualizando…'; cargarCamps({refrescar:true}); };
   $('v-res').querySelectorAll('.aten button').forEach(b=>b.onclick=()=>{ setV('tablero'); abrir(b.dataset.id); });
 }
@@ -847,6 +860,7 @@ function pintarFicha(l){
 
 /* ---- ventana emergente (presupuestos) ---- */
 let POP = null, ADJ = null, MCAMP = null, ALIAS = {}, CROWS = new Map(), MSEM = null;
+let RTAB = (()=>{ try{ return localStorage.getItem('crmResTab')||'meta'; }catch(e){ return 'meta'; } })(), CAMPMAS = false;
 function adsEstadoTxt(){
   const e=ADSEST||{}; if(!e.conectado) return '';
   const f=d=>new Date(d).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -887,13 +901,47 @@ function campTabla(camp, MC){
   const cab = !MC ? '<div class="tip">Cargando campañas…</div>' : MC.error ? `<div class="err" style="display:block">${esc(MC.error)}</div>` : MC.errorMeta ? `<div class="err" style="display:block">No se pudieron traer las campañas de Meta: ${esc(MC.errorMeta)}</div>` : !MC.conectado ? '<div class="tip">La cuenta publicitaria de Meta no está conectada: se muestran solo los leads por campaña.</div>' : '';
   const pie = MC && MC.at ? `<span class="tip">Datos de Meta de ${new Date(MC.at).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}</span> <button class="btn sm" id="campRef">↻ Actualizar de Meta</button>` : '';
   const cl = (r,t,n) => n ? `<a href="javascript:void(0)" class="cdet" data-c="${esc(r.k)}" data-t="${t}" title="Ver quiénes son" style="text-decoration:underline dotted;cursor:pointer;color:inherit">${n}</a>` : (n||0);
-  const fila = r => { const e = EST[r.estado]||[r.estado?String(r.estado).toLowerCase():'—','']; return `<tr><td title="${esc(r.k)}">${esc(r.k)}</td><td class="${r.meta?e[1]:''}">${r.meta?esc(e[0]):'<span class="tip">sin vincular</span>'}</td><td>${r.inv?money(r.inv):'—'}</td><td>${num(r.impresiones)}</td><td>${num(r.clics)}</td><td>${num(r.mensajes)}</td><td>${r.costoMensaje?money(r.costoMensaje):'—'}</td><td>${cl(r,'leads',r.leads)}</td><td class="vt">${cl(r,'compraron',r.compraron)}</td><td class="vt">${r.ventas||0}</td><td>${r.mensajes&&r.compraron?Math.round(r.compraron/r.mensajes*1000)/10+'%':'—'}</td><td class="vt">${money(r.montoARS)}${r.montoUSD?` + US$ ${r.montoUSD.toLocaleString('es-AR')}`:''}</td><td>${r.inv&&r.compraron?money(r.inv/r.compraron):'—'}</td><td>${r.inv&&r.montoARS?(r.montoARS/r.inv).toFixed(1).replace('.',',')+'x':'—'}</td><td>${cl(r,'abiertas',r.ab)}</td><td>${cl(r,'ganadas',r.g)}</td><td>${cl(r,'perdidas',r.p)}</td><td>${money(r.vj)}</td></tr>`; };
+  const pctc = (a,b) => a&&b ? Math.round(a/b*1000)/10+'%' : '—', ret = (v,i) => v&&i ? (v/i).toFixed(1).replace('.',',')+'x' : '—';
+  // [título, valor de la fila, valor del total, extra?, clase, ayuda]
+  const COLS = [
+    ['Estado', r=>{ const e = EST[r.estado]||[r.estado?String(r.estado).toLowerCase():'—','']; return r.meta ? `<span class="${e[1]}">${esc(e[0])}</span>` : '<span class="tip">sin vincular</span>'; }, ()=>'', false],
+    ['Invertido', r=>r.inv?money(r.inv):'—', t=>money(t.inv), false],
+    ['Impresiones', r=>num(r.impresiones), t=>num(t.imp), true],
+    ['Clics', r=>num(r.clics), t=>num(t.cli), true],
+    ['Mensajes', r=>num(r.mensajes), t=>num(t.msj), false, '', 'Conversaciones con mensajes iniciadas, según Meta'],
+    ['Costo x mensaje', r=>r.costoMensaje?money(r.costoMensaje):'—', t=>t.msj?money(t.inv/t.msj):'—', false],
+    ['Leads', r=>cl(r,'leads',r.leads), t=>t.ld, true, '', 'Consultas registradas en el sistema'],
+    ['Compraron', r=>cl(r,'compraron',r.compraron), t=>t.cp, false, 'vt', 'Teléfonos de la campaña que compraron (cruzados con la base de clientes)'],
+    ['Conversión', r=>pctc(r.compraron, r.mensajes), t=>pctc(t.cp, t.msj), false, '', 'Compraron ÷ mensajes'],
+    ['Ventas', r=>r.ventas||0, t=>t.vt, true, 'vt', 'Cantidad de ventas de esos clientes después de escribir'],
+    ['Vendido', r=>`${money(r.montoARS)}${r.montoUSD?` + US$ ${r.montoUSD.toLocaleString('es-AR')}`:''}`, t=>money(t.ars), false, 'vt'],
+    ['Retorno', r=>ret(r.montoARS, r.inv), t=>ret(t.ars, t.inv), false, '', 'Vendido ÷ invertido'],
+    ['Costo x venta', r=>r.inv&&r.compraron?money(r.inv/r.compraron):'—', t=>t.cp?money(t.inv/t.cp):'—', true, '', 'Invertido ÷ clientes que compraron'],
+    ['Abiertas CRM', r=>cl(r,'abiertas',r.ab), ()=>'', true],
+    ['Ganadas CRM', r=>cl(r,'ganadas',r.g), ()=>'', true],
+    ['Perdidas CRM', r=>cl(r,'perdidas',r.p), ()=>'', true],
+    ['En juego', r=>money(r.vj), ()=>'', true]
+  ];
+  const cls = c => [c[3]?'x':'', c[4]||''].filter(Boolean).join(' ');
   const tot = camp.filter(r=>r.meta).reduce((a,r)=>({inv:a.inv+(r.inv||0), imp:a.imp+(r.impresiones||0), cli:a.cli+(r.clics||0), msj:a.msj+(r.mensajes||0), ld:a.ld+(r.leads||0), cp:a.cp+(r.compraron||0), vt:a.vt+(r.ventas||0), ars:a.ars+(r.montoARS||0)}), {inv:0,imp:0,cli:0,msj:0,ld:0,cp:0,vt:0,ars:0});
-  return `${cab}<div style="overflow:auto"><table class="rt"><thead><tr><th>Campaña</th><th>Estado</th><th>Invertido</th><th>Impresiones</th><th>Clics</th><th title="Conversaciones con mensajes iniciadas, según Meta">Mensajes</th><th>Costo x mensaje</th><th>Leads</th><th class="vt" title="Teléfonos de la campaña que compraron (cruzados con la base de clientes)">Compraron</th><th class="vt" title="Cantidad de ventas de esos clientes después de escribir">Ventas</th><th title="Compraron ÷ mensajes de Meta">Conversión</th><th class="vt">Vendido (ARS)</th><th title="Invertido ÷ clientes que compraron">Costo x venta</th><th title="Vendido ÷ invertido">Retorno</th><th>Abiertas en CRM</th><th>Ganadas</th><th>Perdidas</th><th>En juego</th></tr></thead><tbody>${camp.map(fila).join('')||'<tr><td colspan="18" class="tip">Sin campañas con datos en este período.</td></tr>'}${tot.inv?`<tr><td>Total Meta</td><td></td><td>${money(tot.inv)}</td><td>${num(tot.imp)}</td><td>${num(tot.cli)}</td><td>${num(tot.msj)}</td><td>${tot.msj?money(tot.inv/tot.msj):'—'}</td><td>${tot.ld}</td><td class="vt">${tot.cp}</td><td class="vt">${tot.vt}</td><td>${tot.msj&&tot.cp?Math.round(tot.cp/tot.msj*1000)/10+'%':'—'}</td><td class="vt">${money(tot.ars)}</td><td>${tot.cp?money(tot.inv/tot.cp):'—'}</td><td>${tot.ars?(tot.ars/tot.inv).toFixed(1).replace('.',',')+'x':'—'}</td><td colspan="4"></td></tr>`:''}</tbody></table></div>
+  const head = `<tr><th>Campaña</th>${COLS.map(c=>`<th class="${cls(c)}"${c[5]?` title="${c[5]}"`:''}>${c[0]}</th>`).join('')}</tr>`;
+  const fila = r => `<tr><td title="${esc(r.k)}">${esc(r.k)}</td>${COLS.map(c=>`<td class="${cls(c)}">${c[1](r)}</td>`).join('')}</tr>`;
+  const totRow = tot.inv ? `<tr style="border-top:2px solid var(--line)"><td>Total Meta</td>${COLS.map(c=>`<td class="${cls(c)}">${c[2](tot)}</td>`).join('')}</tr>` : '';
+  return `${cab}<div style="overflow:auto"><table class="rt ctab ${CAMPMAS?'mas':''}"><thead>${head}</thead><tbody>${camp.map(fila).join('')||`<tr><td colspan="${COLS.length+1}" class="tip">Sin campañas con datos en este período.</td></tr>`}${totRow}</tbody></table></div>
    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px">${pie}</div>
-   <div class="tip" style="margin-top:6px">Invertido, impresiones, clics y mensajes vienen de Meta para el período elegido (incluye campañas pausadas, archivadas o eliminadas que gastaron en esas fechas). Leads son los que escribieron en el período (Azuite y WhatsApp), vinculados a la campaña por el anuncio desde el que escribieron. Compraron / Ventas / Vendido: se cruza el teléfono de cada lead con la base de clientes (todas las sucursales) y se cuentan sus ventas no anuladas desde que escribió. "Sin vincular" = leads cuya campaña no se encontró en Meta; "(sin campaña)" = contacto directo u orgánico. Abiertas, ganadas y perdidas son del CRM.</div>${compradoresTabla(MC)}`;
+   <details style="margin-top:4px"><summary class="tip" style="cursor:pointer">¿De dónde sale cada número?</summary>   <div class="tip" style="margin-top:6px">Invertido, impresiones, clics y mensajes vienen de Meta para el período elegido (incluye campañas pausadas, archivadas o eliminadas que gastaron en esas fechas). Leads son los que escribieron en el período (Azuite y WhatsApp), vinculados a la campaña por el anuncio desde el que escribieron. Compraron / Ventas / Vendido: se cruza el teléfono de cada lead con la base de clientes (todas las sucursales) y se cuentan sus ventas no anuladas desde que escribió. "Sin vincular" = leads cuya campaña no se encontró en Meta; "(sin campaña)" = contacto directo u orgánico. Abiertas, ganadas y perdidas son del CRM.</div></details>${compradoresTabla(MC)}`;
 }
 // Los teléfonos que terminaron en venta (cruce lead → cliente → ventas posteriores a su primer mensaje), con su campaña.
+// Franja de avisos arriba de las pestañas: lo que hay que mirar ya, con un clic para ir a verlo.
+function alertasResumen(hoy, venc, s24){
+  const F = (MSEM && MSEM.fatiga) || []; const c = [];
+  if (F.length) c.push(`<button class="al bad" data-ir="meta">⚠ ${F.length} campaña${F.length===1?'':'s'} fatigada${F.length===1?'':'s'}</button>`);
+  if (venc.length) c.push(`<button class="al bad" data-ir="tablero">⏰ ${venc.length} seguimiento${venc.length===1?'':'s'} vencido${venc.length===1?'':'s'}</button>`);
+  if (s24.length) c.push(`<button class="al warn" data-ir="equipo">⌛ ${s24.length} consulta${s24.length===1?'':'s'} con +24 h sin decidir</button>`);
+  if (hoy.length) c.push(`<button class="al" data-ir="tablero">📋 ${hoy.length} para resolver hoy</button>`);
+  if (MSEM && MSEM.conectado && !F.length) c.push(`<span class="al ok">✅ Campañas de Meta sin señales de fatiga</span>`);
+  return c.length ? `<div class="alstrip">${c.join('')}</div>` : '';
+}
 function metaKpis(camp, MC){
   if (!MC || MC.per===undefined) return '';
   const m = camp.filter(r=>r.meta); if (!m.length) return '';
@@ -909,7 +957,7 @@ function metaKpis(camp, MC){
 }
 function fatigaBox(){
   const F = MSEM && MSEM.fatiga; if (!MSEM || !MSEM.conectado) return '';
-  if (!F || !F.length) return `<div class="bx" data-w="fatiga" data-t="Campañas fatigadas" style="padding:8px 14px"><h3 style="margin:0">✅ Ninguna campaña activa muestra fatiga</h3><div class="tip">Se compara cada semana con el promedio de las 3 anteriores: frecuencia, CTR, costo por mensaje y CPM. Si una se fatiga, avisa en la campanita y por mail.</div></div>`;
+  if (!F || !F.length) return ''; // sin fatiga: lo dice la franja de avisos de arriba
   return `<div class="bx" data-w="fatiga" data-t="Campañas fatigadas" style="border-left:4px solid var(--bad)"><h3>⚠ Campañas que se están fatigando (${F.length})</h3>${F.map(x=>`<div style="margin:8px 0 10px"><b>${esc(x.nombre)}</b> <span class="tip" style="color:${x.nivel==='alta'?'var(--bad)':'var(--warm)'};font-weight:800">${x.nivel==='alta'?'urgente':'atención'}</span><ul class="l" style="margin:4px 0">${x.señales.map(y=>`<li>${esc(y)}</li>`).join('')}</ul><div class="tip"><b>Qué hacer:</b> ${esc(x.recomendacion)}</div></div>`).join('')}<div class="tip">Últimos 7 días contra el promedio de las 3 semanas anteriores.</div></div>`;
 }
 function semanalBox(){
@@ -937,7 +985,7 @@ function semanalBox(){
     const cmU = u.mensajes ? u.gasto/u.mensajes : 0, cmB = av('mensajes') ? av('gasto')/av('mensajes') : 0; const cp = s.reduce((t,w)=>t+w.compraron,0), vd = s.reduce((t,w)=>t+w.vendido,0), gt = s.reduce((t,w)=>t+w.gasto,0);
     const fat = (MSEM.fatiga||[]).some(x=>x.id===c.id);
     return `<tr${fat?' style="background:rgba(220,38,38,.06)"':''}><td title="${esc(c.nombre)}">${fat?'⚠ ':''}${esc(c.nombre)}</td><td>${u.gasto?money(u.gasto):'—'}</td><td>${u.mensajes}${flecha(u.mensajes, av('mensajes'), 'baja')}</td><td>${cmU?money(cmU):'—'}${flecha(cmU, cmB, 'sube')}</td><td>${u.ctr?String(u.ctr).replace('.',',')+'%':'—'}${flecha(u.ctr, av('ctr'), 'baja')}</td><td class="${u.frecuencia>=3?'bad':''}">${u.frecuencia?String(u.frecuencia).replace('.',','):'—'}</td><td>${mini(s.map(w=>w.mensajes))}</td><td class="vt">${cp}</td><td class="vt">${money(vd)}</td><td>${gt&&vd?(vd/gt).toFixed(1).replace('.',',')+'x':'—'}</td></tr>`; }).join('');
-  return svg + (C.length ? `<div style="overflow:auto;margin-top:8px"><table class="rt"><thead><tr><th>Campaña</th><th>Invertido 7 días</th><th>Mensajes 7 días</th><th>Costo x mensaje</th><th>CTR</th><th title="Veces que cada persona vio el anuncio en la semana. Más de 3 = el público ya está cansado.">Frecuencia</th><th>Mensajes 8 sem.</th><th class="vt">Compraron 8 sem.</th><th class="vt">Vendido 8 sem.</th><th>Retorno 8 sem.</th></tr></thead><tbody>${filas}</tbody></table></div><div class="tip" style="margin-top:6px">Las flechas comparan los últimos 7 días con el promedio de las 3 semanas anteriores (rojo = empeora). Sirve para decidir a qué campaña subirle o bajarle presupuesto.</div>` : '');
+  return svg + (C.length ? `<details style="margin-top:8px"${(MSEM.fatiga||[]).length?' open':''}><summary style="cursor:pointer;font-weight:800">Ver campaña por campaña (última semana contra las anteriores)</summary><div style="overflow:auto;margin-top:8px"><table class="rt"><thead><tr><th>Campaña</th><th>Invertido 7 días</th><th>Mensajes 7 días</th><th>Costo x mensaje</th><th>CTR</th><th title="Veces que cada persona vio el anuncio en la semana. Más de 3 = el público ya está cansado.">Frecuencia</th><th>Mensajes 8 sem.</th><th class="vt">Compraron 8 sem.</th><th class="vt">Vendido 8 sem.</th><th>Retorno 8 sem.</th></tr></thead><tbody>${filas}</tbody></table></div><div class="tip" style="margin-top:6px">Las flechas comparan los últimos 7 días con el promedio de las 3 semanas anteriores (rojo = empeora). Sirve para decidir a qué campaña subirle o bajarle presupuesto.</div></details>` : '');
 }
 function compradoresTabla(MC){
   if (!MC || !MC.compradores) return '';
@@ -946,7 +994,7 @@ function compradoresTabla(MC){
   const fila = x => { const crm = ITEMS.find(l=>T10(l.tel)===T10(x.telefono) && T10(x.telefono)); const est = crm ? (crm.cierre ? (crm.cierre.estado==='ganada'?'Ganada':crm.cierre.estado==='consulta'?'Consulta':'Perdida') : 'Abierta') : '—';
     const bt = (crm ? `<button class="btn" onclick="abrir('${esc(crm.id)}')">Abrir en CRM</button> ` : '') + (x.clienteId ? `<button class="btn" onclick="fichaPop('${x.clienteId}')">Ficha</button>` : '');
     return `<tr><td>${esc(x.nombre||'—')}</td><td>${x.telefono?`<a href="tel:+${esc(String(x.telefono).replace(/\D/g,''))}">${esc(x.telefono)}</a>`:'—'}</td><td title="${esc(x.campana)}" style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.campana)}</td><td>${f(x.fecha)}</td><td>${est}</td><td>${x.ventas} · ${f(x.ultimaVenta)}</td><td>${money(x.montoARS)}${x.montoUSD?` + US$ ${x.montoUSD.toLocaleString('es-AR')}`:''}</td><td style="white-space:nowrap">${bt}</td></tr>`; };
-  return `<details style="margin-top:10px" ${L.length?'open':''}><summary style="cursor:pointer;font-weight:800">Teléfonos que terminaron en venta (${L.length}${L.length?' · '+money(tA)+(tU?' + US$ '+tU.toLocaleString('es-AR'):''):''})</summary>
+  return `<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:800">Teléfonos que terminaron en venta (${L.length}${L.length?' · '+money(tA)+(tU?' + US$ '+tU.toLocaleString('es-AR'):''):''})</summary>
    ${L.length?`<div style="overflow:auto;margin-top:6px"><table class="rt"><thead><tr><th>Cliente</th><th>Teléfono</th><th>Campaña</th><th>Escribió</th><th>En CRM</th><th>Compras · última</th><th>Vendido</th><th></th></tr></thead><tbody>${L.map(fila).join('')}</tbody></table></div>`:'<div class="tip" style="margin-top:6px">Ningún lead que escribió en este período tiene ventas todavía. Probá con "Todo" para ver el historial completo.</div>'}
    <div class="tip" style="margin-top:4px">Leads que escribieron en el período, ya vinculados a un cliente, con al menos una venta (no anulada) posterior a su primer mensaje.</div></details>`;
 }
