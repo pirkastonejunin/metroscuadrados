@@ -356,10 +356,23 @@ router.get('/meta-campanas', auth, async (req, res) => {
     const pares = await db.collection('leads_whatsapp').aggregate([{ $match: Object.assign({ campana: { $nin: [null, ''] } }, f) }, { $group: { _id: { c: '$campana', a: '$anuncio' } } }, { $limit: 5000 }]).toArray();
     const nombreCamp = id => (porId.get(id) || {}).nombre || nombreId.get(id) || '';
     for (const p of pares) { const c = String(p._id.c || ''), a = String(p._id.a || ''); const id = anuncioA.get(a) || nombreA.get(nrmCamp(c)) || nombreA.get(nrmCamp(a)); if (id && nombreCamp(id) && !alias[nrmCamp(c)]) alias[nrmCamp(c)] = nombreCamp(id); }
+    // Quiénes compraron: leads del período (por teléfono, vinculados a un cliente) con ventas posteriores a su primer mensaje
+    const compras = await db.collection('leads_whatsapp').aggregate([
+      { $match: Object.assign({}, m, { clienteId: { $ne: null } }) },
+      { $lookup: { from: 'ventas', let: { cid: '$clienteId', desde: '$creadoOrigen', org: '$orgId' },
+          pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$clienteId', '$$cid'] }, { $eq: ['$orgId', '$$org'] }, { $gte: ['$fecha', '$$desde'] }, { $ne: ['$estado', 'anulada'] }] } } }, { $project: { total: 1, moneda: 1, fecha: 1, numero: 1 } }], as: 'v' } },
+      { $match: { 'v.0': { $exists: true } } }, { $sort: { creadoOrigen: -1 } }, { $limit: 500 },
+      { $project: { nombre: 1, telefono: 1, campana: 1, anuncio: 1, fuente: 1, creadoOrigen: 1, clienteId: 1, v: 1 } }
+    ]).toArray();
+    const compradores = compras.map(x => { const id = anuncioA.get(String(x.anuncio || '')) || nombreA.get(nrmCamp(x.campana)) || nombreA.get(nrmCamp(x.anuncio));
+      const vs = x.v || []; return { nombre: x.nombre || '', telefono: x.telefono || '', campana: (id && nombreCamp(id)) || x.campana || '(sin campaña)', meta: !!id, fecha: x.creadoOrigen, clienteId: x.clienteId,
+        ventas: vs.length, ultimaVenta: vs.reduce((u, v) => (!u || new Date(v.fecha) > new Date(u)) ? v.fecha : u, null),
+        montoARS: Math.round(vs.filter(v => v.moneda !== 'USD').reduce((t, v) => t + (v.total || 0), 0)), montoUSD: Math.round(vs.filter(v => v.moneda === 'USD').reduce((t, v) => t + (v.total || 0), 0)) }; })
+      .sort((x, y) => y.montoARS - x.montoARS);
     const red = n => Math.round(n);
     const items = [...porId.values()].map(c => Object.assign(c, { gasto: red(c.gasto), montoARS: red(c.montoARS), montoUSD: red(c.montoUSD), costoMensaje: c.mensajes ? red(c.gasto / c.mensajes) : 0, costoLead: c.leads ? red(c.gasto / c.leads) : 0 }))
       .sort((x, y) => (y.gasto - x.gasto) || (y.leads - x.leads));
-    res.json({ conectado, errorMeta, desde: desde || null, hasta, items, sinVincular: [...sinVincular.values()].map(e => Object.assign(e, { montoARS: red(e.montoARS), montoUSD: red(e.montoUSD) })).sort((x, y) => y.leads - x.leads), alias, at: new Date() });
+    res.json({ conectado, errorMeta, desde: desde || null, hasta, items, sinVincular: [...sinVincular.values()].map(e => Object.assign(e, { montoARS: red(e.montoARS), montoUSD: red(e.montoUSD) })).sort((x, y) => y.leads - x.leads), alias, compradores, at: new Date() });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 // Lo que se gastó en Meta Ads por mes (se carga a mano desde el Resumen; después se puede traer solo de la cuenta publicitaria).
