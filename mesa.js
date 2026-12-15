@@ -302,6 +302,17 @@ async function memoMeta(clave, minutos, fn, refrescar) {
 const nrmCamp = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const ACCION_MENSAJES = ['onsite_conversion.messaging_conversation_started_7d', 'onsite_conversion.total_messaging_connection'];
 function accion(lista, tipos) { for (const t of tipos) { const a = (lista || []).find(x => x.action_type === t); if (a) return Number(a.value) || 0; } return 0; }
+// Claves posibles de un teléfono cargado a mano en la ficha (con 0, 15, sin característica...) para cruzarlo con el de WhatsApp (últimos 10 dígitos).
+function clavesTel(t) {
+  let d = digitos(t); if (d.length < 7) return [];
+  d = d.replace(/^00/, '').replace(/^549(?=\d{10}$)/, '').replace(/^54(?=\d{10}$)/, '').replace(/^0/, '');
+  const out = new Set();
+  if (d.length === 7) out.add('236' + d); // número local de Junín sin característica
+  if (d.length === 9 && d.startsWith('15')) out.add('236' + d.slice(2));
+  if (d.length === 12) for (const p of [2, 3, 4]) if (d.slice(p, p + 2) === '15') out.add(d.slice(0, p) + d.slice(p + 2));
+  if (d.length >= 10) out.add(d.slice(-10));
+  return [...out];
+}
 const fechaOk = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 router.get('/meta-campanas', auth, async (req, res) => {
   try {
@@ -309,18 +320,33 @@ router.get('/meta-campanas', auth, async (req, res) => {
     const hoy = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
     const todo = !fechaOk(req.query.desde); const desde = todo ? null : String(req.query.desde); const hasta = fechaOk(req.query.hasta) ? String(req.query.hasta) : hoy;
     const refrescar = req.query.refrescar === '1';
-    // 1) leads del período agrupados por campaña y anuncio, con lo que compraron después de escribir
+    // 1) leads del período y sus ventas. El cruce se hace por TELÉFONO contra la base de clientes (única para todas las sucursales):
+    //    el lead puede haberse guardado antes de que existiera la ficha del cliente, así que no alcanza con su clienteId.
     const m = Object.assign({}, f); if (!todo) m.creadoOrigen = { $gte: new Date(desde + 'T00:00:00-03:00'), $lte: new Date(hasta + 'T23:59:59-03:00') };
-    const grupos = await db.collection('leads_whatsapp').aggregate([
-      { $match: m },
-      { $lookup: { from: 'ventas', let: { cid: '$clienteId', desde: '$creadoOrigen', org: '$orgId' },
-          pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$clienteId', '$$cid'] }, { $eq: ['$orgId', '$$org'] }, { $gte: ['$fecha', '$$desde'] }, { $ne: ['$estado', 'anulada'] }] } } }, { $project: { total: 1, moneda: 1 } }], as: 'v' } },
-      { $addFields: { v: { $cond: [{ $eq: [{ $ifNull: ['$clienteId', null] }, null] }, [], '$v'] } } },
-      { $group: { _id: { c: '$campana', a: '$anuncio' }, leads: { $sum: 1 }, clientes: { $sum: { $cond: [{ $ne: ['$clienteId', null] }, 1, 0] } },
-          compraron: { $sum: { $cond: [{ $gt: [{ $size: '$v' }, 0] }, 1, 0] } },
-          montoARS: { $sum: { $reduce: { input: '$v', initialValue: 0, in: { $add: ['$$value', { $cond: [{ $eq: ['$$this.moneda', 'USD'] }, 0, { $ifNull: ['$$this.total', 0] }] }] } } } },
-          montoUSD: { $sum: { $reduce: { input: '$v', initialValue: 0, in: { $add: ['$$value', { $cond: [{ $eq: ['$$this.moneda', 'USD'] }, { $ifNull: ['$$this.total', 0] }, 0] }] } } } } } }
-    ]).toArray();
+    const leadsP = await db.collection('leads_whatsapp').find(m).project({ tel10: 1, telefono: 1, nombre: 1, campana: 1, anuncio: 1, creadoOrigen: 1, createdAt: 1, clienteId: 1 }).limit(20000).toArray();
+    const telCli = await memoMeta('telCli', 10, async () => { const mp = new Map();
+      for (const c of await db.collection('clientes').find({}).project({ telefono: 1, celular: 1 }).toArray())
+        for (const t of [c.telefono, c.celular]) for (const k of clavesTel(t)) { const a = mp.get(k) || []; if (a.length < 5 && !a.some(x => String(x.id) === String(c._id))) a.push({ id: c._id }); mp.set(k, a); }
+      return mp; }, refrescar);
+    const cidsDe = new Map(); const todosCid = new Map();
+    for (const l of leadsP) { const set = new Map(); if (l.clienteId) set.set(String(l.clienteId), l.clienteId); for (const c of (telCli.get(tel10(l.tel10 || l.telefono)) || [])) set.set(String(c.id), c.id); cidsDe.set(String(l._id), [...set.keys()]); set.forEach((v, k) => todosCid.set(k, v)); }
+    const fechaLead = l => new Date(l.creadoOrigen || l.createdAt || 0);
+    const minFecha = leadsP.reduce((mn, l) => Math.min(mn, fechaLead(l).getTime()), Date.now());
+    const ventasDe = new Map();
+    const lc = [...todosCid.values()];
+    for (let k = 0; k < lc.length; k += 2000) for (const v of await db.collection('ventas').find({ clienteId: { $in: lc.slice(k, k + 2000) }, estado: { $ne: 'anulada' }, tipoComprobante: { $nin: ['nota_credito', 'nota_debito'] }, fecha: { $gte: new Date(minFecha - 86400000) } }).project({ clienteId: 1, fecha: 1, total: 1, moneda: 1, numero: 1 }).toArray()) {
+      const a = ventasDe.get(String(v.clienteId)) || []; a.push(v); ventasDe.set(String(v.clienteId), a); }
+    const gm = new Map(); const compradoresRaw = [];
+    for (const l of leadsP) {
+      const cids = cidsDe.get(String(l._id)) || []; const desdeL = fechaLead(l).getTime() - 86400000; // un día de margen por la hora de carga
+      const vs = []; const vistosV = new Set(); for (const cid of cids) for (const v of (ventasDe.get(cid) || [])) if (new Date(v.fecha).getTime() >= desdeL && !vistosV.has(String(v._id))) { vistosV.add(String(v._id)); vs.push(v); }
+      const ars = vs.filter(v => v.moneda !== 'USD').reduce((t, v) => t + (v.total || 0), 0), usd = vs.filter(v => v.moneda === 'USD').reduce((t, v) => t + (v.total || 0), 0);
+      const key = String(l.campana || '') + '\u0001' + String(l.anuncio || '');
+      const g = gm.get(key) || { _id: { c: l.campana || '', a: l.anuncio || '' }, leads: 0, clientes: 0, compraron: 0, ventas: 0, montoARS: 0, montoUSD: 0 };
+      g.leads++; if (cids.length) g.clientes++; if (vs.length) { g.compraron++; g.ventas += vs.length; g.montoARS += ars; g.montoUSD += usd; compradoresRaw.push({ l, vs, ars, usd, cid: cids[0] }); }
+      gm.set(key, g);
+    }
+    const grupos = [...gm.values()];
     // 2) Meta: campañas del período (gasto, impresiones, mensajes) + estado + a qué campaña pertenece cada anuncio
     const conectado = !!(process.env.META_ADS_TOKEN && process.env.META_AD_ACCOUNT_ID); let campanas = [], errorMeta = null; const anuncioA = new Map(), nombreA = new Map(), nombreId = new Map(), estado = new Map();
     if (conectado) {
@@ -343,7 +369,7 @@ router.get('/meta-campanas', auth, async (req, res) => {
     // 3) cruce leads ↔ campaña de Meta
     const porId = new Map(campanas.map(c => [c.id, Object.assign(c, { leads: 0, clientes: 0, compraron: 0, montoARS: 0, montoUSD: 0 })]));
     const sinVincular = new Map(), alias = {};
-    const suma = (e, g) => { (e.claves = e.claves || []).length < 60 && e.claves.push([g._id.c || '', g._id.a || '']); e.leads += g.leads; e.clientes += g.clientes; e.compraron += g.compraron; e.montoARS += g.montoARS; e.montoUSD += g.montoUSD; };
+    const suma = (e, g) => { (e.claves = e.claves || []).length < 60 && e.claves.push([g._id.c || '', g._id.a || '']); e.leads += g.leads; e.ventas = (e.ventas || 0) + g.ventas; e.clientes += g.clientes; e.compraron += g.compraron; e.montoARS += g.montoARS; e.montoUSD += g.montoUSD; };
     for (const g of grupos) {
       const c = String(g._id.c || ''), a = String(g._id.a || '');
       const id = anuncioA.get(a) || nombreA.get(nrmCamp(c)) || nombreA.get(nrmCamp(a)) || null;
@@ -356,21 +382,13 @@ router.get('/meta-campanas', auth, async (req, res) => {
     const pares = await db.collection('leads_whatsapp').aggregate([{ $match: Object.assign({ campana: { $nin: [null, ''] } }, f) }, { $group: { _id: { c: '$campana', a: '$anuncio' } } }, { $limit: 5000 }]).toArray();
     const nombreCamp = id => (porId.get(id) || {}).nombre || nombreId.get(id) || '';
     for (const p of pares) { const c = String(p._id.c || ''), a = String(p._id.a || ''); const id = anuncioA.get(a) || nombreA.get(nrmCamp(c)) || nombreA.get(nrmCamp(a)); if (id && nombreCamp(id) && !alias[nrmCamp(c)]) alias[nrmCamp(c)] = nombreCamp(id); }
-    // Quiénes compraron: leads del período (por teléfono, vinculados a un cliente) con ventas posteriores a su primer mensaje
-    const compras = await db.collection('leads_whatsapp').aggregate([
-      { $match: Object.assign({}, m, { clienteId: { $ne: null } }) },
-      { $lookup: { from: 'ventas', let: { cid: '$clienteId', desde: '$creadoOrigen', org: '$orgId' },
-          pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$clienteId', '$$cid'] }, { $eq: ['$orgId', '$$org'] }, { $gte: ['$fecha', '$$desde'] }, { $ne: ['$estado', 'anulada'] }] } } }, { $project: { total: 1, moneda: 1, fecha: 1, numero: 1 } }], as: 'v' } },
-      { $match: { 'v.0': { $exists: true } } }, { $sort: { creadoOrigen: -1 } }, { $limit: 500 },
-      { $project: { nombre: 1, telefono: 1, campana: 1, anuncio: 1, fuente: 1, creadoOrigen: 1, clienteId: 1, v: 1 } }
-    ]).toArray();
-    const compradores = compras.map(x => { const id = anuncioA.get(String(x.anuncio || '')) || nombreA.get(nrmCamp(x.campana)) || nombreA.get(nrmCamp(x.anuncio));
-      const vs = x.v || []; return { nombre: x.nombre || '', telefono: x.telefono || '', campana: (id && nombreCamp(id)) || x.campana || '(sin campaña)', meta: !!id, fecha: x.creadoOrigen, clienteId: x.clienteId,
-        ventas: vs.length, ultimaVenta: vs.reduce((u, v) => (!u || new Date(v.fecha) > new Date(u)) ? v.fecha : u, null),
-        montoARS: Math.round(vs.filter(v => v.moneda !== 'USD').reduce((t, v) => t + (v.total || 0), 0)), montoUSD: Math.round(vs.filter(v => v.moneda === 'USD').reduce((t, v) => t + (v.total || 0), 0)) }; })
-      .sort((x, y) => y.montoARS - x.montoARS);
+    // Quiénes compraron: teléfonos del período que terminaron en venta, con su campaña de Meta
+    const compradores = compradoresRaw.map(({ l, vs, ars, usd, cid }) => { const id = anuncioA.get(String(l.anuncio || '')) || nombreA.get(nrmCamp(l.campana)) || nombreA.get(nrmCamp(l.anuncio));
+      return { nombre: l.nombre || '', telefono: l.telefono || '', campana: (id && nombreCamp(id)) || l.campana || '(sin campaña)', meta: !!id, fecha: l.creadoOrigen || l.createdAt, clienteId: cid || null,
+        ventas: vs.length, ultimaVenta: vs.reduce((u, v) => (!u || new Date(v.fecha) > new Date(u)) ? v.fecha : u, null), montoARS: Math.round(ars), montoUSD: Math.round(usd) }; })
+      .sort((x, y) => y.montoARS - x.montoARS).slice(0, 500);
     const red = n => Math.round(n);
-    const items = [...porId.values()].map(c => Object.assign(c, { gasto: red(c.gasto), montoARS: red(c.montoARS), montoUSD: red(c.montoUSD), costoMensaje: c.mensajes ? red(c.gasto / c.mensajes) : 0, costoLead: c.leads ? red(c.gasto / c.leads) : 0 }))
+    const items = [...porId.values()].map(c => Object.assign(c, { gasto: red(c.gasto), montoARS: red(c.montoARS), montoUSD: red(c.montoUSD), costoMensaje: c.mensajes ? red(c.gasto / c.mensajes) : 0, costoLead: c.leads ? red(c.gasto / c.leads) : 0, ventas: c.ventas || 0, costoVenta: c.compraron ? red(c.gasto / c.compraron) : 0 }))
       .sort((x, y) => (y.gasto - x.gasto) || (y.leads - x.leads));
     res.json({ conectado, errorMeta, desde: desde || null, hasta, items, sinVincular: [...sinVincular.values()].map(e => Object.assign(e, { montoARS: red(e.montoARS), montoUSD: red(e.montoUSD) })).sort((x, y) => y.leads - x.leads), alias, compradores, at: new Date() });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
