@@ -530,7 +530,7 @@ async function generarRemitoDeVenta(db, req, venta, depositoId, entregas, observ
       throw err(400, `No se puede entregar ${cantidad} de "${it.nombre}": solo queda pendiente ${pendiente}.`);
     }
     // (14/10/2026, pedido de Mato) en el remito se puede entregar en m²/unidades o en bultos, sin forzar bulto entero.
-    itemsAEntregar.push({ index, productoId: it.productoId, sku: it.sku, nombre: it.nombre, cantidad });
+    itemsAEntregar.push({ index, productoId: it.productoId, sku: it.sku, nombre: it.nombre, cantidad, observaciones: it.observaciones || '' });
   }
   if (!itemsAEntregar.length) throw err(400, 'No hay nada pendiente para entregar en esta venta.');
 
@@ -562,7 +562,7 @@ async function generarRemitoDeVenta(db, req, venta, depositoId, entregas, observ
     clienteNombre: venta.clienteNombre,
     depositoId: deposito._id,
     depositoNombre: deposito.nombre,
-    items: itemsAEntregar.map(it => ({ productoId: it.productoId, sku: it.sku, nombre: it.nombre, cantidad: it.cantidad })),
+    items: itemsAEntregar.map(it => Object.assign({ productoId: it.productoId, sku: it.sku, nombre: it.nombre, cantidad: it.cantidad }, it.observaciones ? { observaciones: it.observaciones } : {})),
     fecha: ahora,
     observaciones: String(observaciones || '').trim().slice(0, 1000),
     usuarioNombre: (req.usuario && req.usuario.nombre) || venta.usuarioNombre,
@@ -750,7 +750,9 @@ async function normalizarItems(db, req, itemsRaw) {
     // Costo del producto AL MOMENTO de la venta (23/11/2026, pedido de Mato): el precio de venta queda guardado a valores de ese día y el costo
     // tiene que quedar igual, así el Estado de resultados no cambia hacia atrás cuando el producto sube o se corrige su costo.
     const snap = (producto && producto.costo !== undefined && producto.costo !== null && producto.costo !== '' && Number.isFinite(Number(producto.costo))) ? { costoSnap: Number(producto.costo), costoSnapMoneda: producto.moneda || 'ARS' } : {};
-    items.push(Object.assign({ productoId, sku, nombre, cantidad, precioUnitario, descuentoPorcentaje, subtotal: itemSubtotal, porcentajeIva, cantidadEntregada: 0 }, snap));
+    // Observaciones por línea (15/12/2026, pedido de Matias): texto libre de cada producto de la venta; se ve en el detalle, el comprobante y el remito.
+    const observaciones = normalizarTexto(it.observaciones).slice(0, 500);
+    items.push(Object.assign({ productoId, sku, nombre, cantidad, precioUnitario, descuentoPorcentaje, subtotal: itemSubtotal, porcentajeIva, observaciones, cantidadEntregada: 0 }, snap));
   }
   return { items, subtotal };
 }
@@ -1413,7 +1415,7 @@ router.get('/:id/comprobante', authAdmin, async (req, res) => {
       const bultosHtml = (prod && prod.unidadesPorBulto > 0) ? numImp(it.cantidad / prod.unidadesPorBulto) : '—';
       return `
         <tr>
-          <td>${escHtml(it.sku || '—')} - ${escHtml(it.nombre)}</td>
+          <td>${escHtml(it.sku || '—')} - ${escHtml(it.nombre)}${it.observaciones ? `<br><small style="color:#555">${escHtml(it.observaciones)}</small>` : ''}</td>
           <td class="num">${cantidadHtml}</td>
           <td class="num">${bultosHtml}</td>
           <td class="num">${moneyImp(fl ? (it.cantidad ? fl.neto / it.cantidad : 0) : it.precioUnitario, venta.moneda)}${(!fl && it.descuentoPorcentaje) ? `<br><small>(-${numImp(it.descuentoPorcentaje)}%)</small>` : ''}</td>
@@ -1550,7 +1552,7 @@ router.get('/remitos/:id/imprimir', authAdmin, async (req, res) => {
       return `
         <tr>
           <td>${escHtml(it.sku || '—')}</td>
-          <td>${escHtml(it.nombre)}</td>
+          <td>${escHtml(it.nombre)}${it.observaciones ? `<br><small style="color:#555">${escHtml(it.observaciones)}</small>` : ''}</td>
           <td class="num">${cantidadHtml}</td>
           <td class="num">${bultosHtml}</td>
         </tr>
@@ -1990,7 +1992,7 @@ router.put('/:id', authAdmin, async (req, res) => {
         const saldoNuevo = Math.round((Number(venta.saldoPendiente) + (total - Number(venta.total))) * 100) / 100;
         if (saldoNuevo < -0.005) throw err(400, `El nuevo total ($ ${total.toFixed(2)}) queda por debajo de lo ya cobrado ($ ${(Number(venta.total) - Number(venta.saldoPendiente)).toFixed(2)}). Anulá un cobro (Tesorería → Cobranzas) o subí el total.`);
         if (Math.abs(total - Number(venta.total)) > 0.004) cambios.push(`total $ ${Number(venta.total).toFixed(2)} → $ ${total.toFixed(2)}`);
-        if (Array.isArray(body.items)) { const sig = it => `${it.productoId || ''}|${it.cantidad}|${it.precioUnitario}|${it.descuentoPorcentaje || 0}`; if (items.map(sig).join(';') !== originales.map(sig).join(';')) cambios.push('productos'); }
+        if (Array.isArray(body.items)) { const sig = it => `${it.productoId || ''}|${it.cantidad}|${it.precioUnitario}|${it.descuentoPorcentaje || 0}`; if (items.map(sig).join(';') !== originales.map(sig).join(';')) cambios.push('productos'); else if (items.map(it => it.observaciones || '').join('\u0001') !== originales.map(it => it.observaciones || '').join('\u0001')) cambios.push('observaciones de productos'); }
         if (clienteCambia) { set.clienteId = nuevoClienteId; set.clienteNombre = nombreCompletoCliente(cliente) || cliente.apellidoRazonSocial || cliente.nombre || ''; cambios.push('cliente'); }
         if (monedaCambia) { set.moneda = monedaNueva; cambios.push('moneda'); }
         if (body.listaPrecioId !== undefined) { const l = body.listaPrecioId ? toObjectId(body.listaPrecioId) : null; if (String(l || '') !== String(venta.listaPrecioId || '')) { set.listaPrecioId = l; cambios.push('lista de precio'); } }
