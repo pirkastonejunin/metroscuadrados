@@ -89,6 +89,7 @@ const CATALOGO = [
   { key: 'crm', grupo: 'Comercial', label: 'CRM — próximas acciones vencidas', default: true, modulo: 'visitas' },
   { key: 'crmSinDecidir', grupo: 'Comercial', label: 'CRM — consultas con más de 24 h sin decisión', default: true, modulo: 'visitas' },
   { key: 'metaAdsToken', grupo: 'Comercial', label: 'Meta Ads — el token vence en 7 días o dejó de funcionar', default: true, modulo: 'crm' },
+  { key: 'metaAdsFatiga', grupo: 'Comercial', label: 'Meta Ads — campañas que se están fatigando (frecuencia alta, CTR en baja, costo por mensaje en alza)', default: true, modulo: 'crm' },
   { key: 'visitas', grupo: 'Comercial', label: 'Visitas sin confirmar', default: true, modulo: 'visitas' },
   { key: 'obras', grupo: 'Obras', label: 'Obras — tareas atrasadas', default: true, modulo: 'obras' },
   { key: 'chequesVencidos', grupo: 'Tesorería', label: 'Cheques vencidos (de terceros sin depositar / propios sin pagar)', default: true, modulo: 'tesoreria' },
@@ -152,6 +153,7 @@ function urgenciaDe(it, ahora) {
   switch (it.tipo) {
     case 'recordatorio': return new Date(it.fecha) <= ahora ? 'alta' : 'media';
     case 'meta_token': case 'cheque_vencido': return 'alta';
+    case 'meta_fatiga': return it.nivel === 'alta' ? 'alta' : 'media';
     case 'cheque_por_vencer': return 'media';
     case 'crm': return dias >= 3 ? 'alta' : 'media';
     case 'crm_sin_decidir': return hs >= 72 ? 'alta' : 'media';
@@ -231,6 +233,14 @@ router.get('/', authUsuario, resolverOrg, async (req, res) => {
               fecha: ahora, etiquetaFecha: 'Hoy' });
           }
         } catch (x) { /* sin estado todavía */ }
+      }
+
+      if (activa('metaAdsFatiga') && process.env.META_ADS_TOKEN && process.env.META_AD_ACCOUNT_ID) {
+        try {
+          const e = (await db.collection('configuracion').findOne({ _id: 'metaAdsFatiga' })) || {};
+          if (e.at && Date.now() - new Date(e.at).getTime() < 3 * MS_DIA) for (const x of (e.items || []).slice(0, 10))
+            items.push({ tipo: 'meta_fatiga', id: 'meta-fatiga-' + x.id, titulo: 'Campaña fatigada: ' + x.nombre, subtitulo: (x.señales || []).slice(0, 2).join(' · ') + ' — ' + (x.recomendacion || ''), fecha: e.at, etiquetaFecha: 'Revisado', nivel: x.nivel });
+        } catch (x) { /* todavía no se revisó */ }
       }
 
       if (activa('visitas')) {

@@ -440,7 +440,14 @@ function pintarResumen(){
     consultas: RESL ? { total: RESL.total, porCanal: (RESL.porCanal||[]).map(x=>({canal:x.nombre,leads:x.leads})), porFuente: (RESL.porFuente||[]).map(x=>({fuente:x.nombre,leads:x.leads})), porDia: (RESL.porDia||[]).map(x=>[x.nombre,x.leads]) } : null,
     evolucionMensual: (EVO||[]).map(m=>({mes:m.mes,consultas:m.leads,consultasMetaAds:m.leadsMeta,inversionMetaAdsARS:m.gastoAds,presupuestos:m.presupuestos,montoPresupuestado:m.monto,aprobados:m.aprobados,montoAprobado:m.montoAprobado})) };
   const urg = ab.filter(l=>l.convId && (l.esperaCliente||l.sinDec||l.recordar||(l.prox&&l.prox.dias<0))).sort((a,b)=>orden(a)-orden(b)).slice(0,8);
-  $('v-res').innerHTML = `<div class="rh"><h2>Cómo venimos</h2><select id="rper" aria-label="Período" style="border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:3px 10px;font-size:12px;font-weight:600"><option value="mes">Este mes</option><option value="7">Últimos 7 días</option><option value="30">Últimos 30 días</option><option value="todo">Todo</option></select><span class="tip">Lo abierto se ve tal como está hoy; ganadas y perdidas, del período.</span><span class="sp"></span><button class="btn sm pri" id="rai">🤖 Analizar con IA</button><button class="btn sm" id="rpers">⚙ Elegir reportes</button></div>${AIR?bloqueIA():''}<div class="bx" id="rpanel" hidden style="padding:10px 14px"></div>
+  $('v-res').innerHTML = `<div class="rh"><h2>Cómo venimos</h2><select id="rper" aria-label="Período" style="border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:3px 10px;font-size:12px;font-weight:600"><option value="mes">Este mes</option><option value="7">Últimos 7 días</option><option value="30">Últimos 30 días</option><option value="todo">Todo</option></select><span class="sp"></span><button class="btn sm pri" id="rai">🤖 Analizar con IA</button><button class="btn sm" id="rpers">⚙ Elegir reportes</button></div>${AIR?bloqueIA():''}<div class="bx" id="rpanel" hidden style="padding:10px 14px"></div>
+<div class="rsec"><div class="rsh">Meta Ads: inversión → mensajes → ventas<small>${esc(({mes:'este mes','7':'últimos 7 días','30':'últimos 30 días',todo:'todo el historial'})[per])} · lo invertido y los mensajes vienen de Meta; las ventas, del sistema (cruce por teléfono)</small></div>
+   ${metaKpis(camp, MC)}
+   ${fatigaBox()}
+   <div class="rg"><div class="bx" data-w="campanas" data-t="Campañas de Meta Ads" style="grid-column:1/-1"><h3>Campañas de Meta Ads · ${esc(({mes:'este mes','7':'últimos 7 días','30':'últimos 30 días',todo:'todo el historial'})[per])}</h3>${campTabla(camp, MC)}</div></div>
+   <div class="rg"><div class="bx" data-w="semanal" data-t="Semana a semana" style="grid-column:1/-1"><h3>Semana a semana (últimas 8 semanas)</h3>${semanalBox()}</div></div>
+</div>
+<div class="rsh" style="margin-top:6px">Trabajo comercial (CRM)<small>lo abierto se ve tal como está hoy; ganadas y perdidas, del período</small></div>
    <div class="kp" data-w="kpis" data-t="Números clave">
     <div class="k"><span>Oportunidades abiertas</span><b>${ab.length}</b><small>${money(sv(ab))} en juego</small></div>
     <div class="k ${hoy.length?'bad':'ok'}"><span>Por resolver hoy</span><b>${hoy.length}</b><small>${venc.length?venc.length+' vencidas':'al día'}</small></div>
@@ -470,7 +477,7 @@ function pintarResumen(){
      return `<div class="rg"><div class="bx" data-w="fecha" data-t="Consultas por fecha" style="grid-column:1/-1"><h3>Consultas por fecha${per==='todo'?' (últimos 90 días)':''}</h3><div class="tip" style="margin:-4px 0 6px"><b style="color:var(--ink);font-size:15px">${g.tot}</b> consultas · promedio ${g.prom} por día · máximo ${g.mx} en un día</div>${g.svg}</div>
       <div class="bx" data-w="canal" data-t="Por canal"><h3>Por canal</h3>${bl(RESL.porCanal,'var(--cold)')}</div><div class="bx" data-w="fuente" data-t="Por fuente"><h3>Por fuente</h3>${bl(RESL.porFuente,'var(--violet)')}</div></div>`; })()}
 </div>
-<div class="rsec"><div class="rsh">Consultas e inversión<small>cuánto invertimos, cuántas consultas entraron y cuánto costó cada una</small></div>
+<div class="rsec"><div class="rsh">Mes a mes<small>inversión y consultas de los últimos 12 meses</small></div>
    ${(()=>{ if (!EVO) return ''; const ms = EVO; const tg = ms.reduce((s,m)=>s+m.gastoAds,0), tl = ms.reduce((s,m)=>s+m.leadsMeta,0); const cur = ms[ms.length-1], prev = ms[ms.length-2];
      const cpl = m => m && m.leadsMeta && m.gastoAds ? Math.round(m.gastoAds/m.leadsMeta) : 0;
      return `<div class="rg"><div class="bx" data-w="ads" data-t="Consultas vs. inversión" style="grid-column:1/-1"><h3>Consultas vs. inversión, mes a mes</h3>
@@ -481,7 +488,7 @@ function pintarResumen(){
       ${graficoAds(ms)}
       <div class="err" id="gadsErr"></div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0 8px">${ADSCON?'<button class="btn sm pri" id="adsSync">⬇ Traer de Meta Ads</button>'+adsEstadoTxt()+'<span class="tip">Trae lo invertido por campaña y por mes de la cuenta publicitaria. Los meses traídos de Meta no se editan a mano.</span>':'<span class="tip">Cargá lo gastado en Meta Ads cada mes (en pesos, como figura en la cuenta publicitaria). Para que se traiga solo, falta conectar la cuenta publicitaria (ver la guía del asistente).</span>'}</div>
       <details class="mm" ${ADSCON?'':'open'}><summary>Cargar o corregir la inversión mes a mes</summary><div class="gads">${ms.map(m=>`<label><span>${['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][+m.mes.slice(5)-1]} ${m.mes.slice(2,4)}</span><input type="number" min="0" step="1" data-mes="${m.mes}" value="${m.gastoAds||''}" placeholder="0" ${EVOX.meta&&EVOX.meta.includes(m.mes)?'disabled title="Viene de Meta Ads"':''}></label>`).join('')}</div></details></div></div>`; })()}
-   <div class="rg"><div class="bx" data-w="campanas" data-t="Campañas de Meta Ads" style="grid-column:1/-1"><h3>Campañas de Meta Ads · ${esc(({mes:'este mes','7':'últimos 7 días','30':'últimos 30 días',todo:'todo el historial'})[per])}</h3>${campTabla(camp, MC)}</div></div>
+
 </div>
    </div>`;
   v_gads();
@@ -839,7 +846,7 @@ function pintarFicha(l){
 }
 
 /* ---- ventana emergente (presupuestos) ---- */
-let POP = null, ADJ = null, MCAMP = null, ALIAS = {}, CROWS = new Map();
+let POP = null, ADJ = null, MCAMP = null, ALIAS = {}, CROWS = new Map(), MSEM = null;
 function adsEstadoTxt(){
   const e=ADSEST||{}; if(!e.conectado) return '';
   const f=d=>new Date(d).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -856,16 +863,18 @@ let CARGA_N = 0;
 async function cargarCamps(op){
   const per = $('rper') ? $('rper').value : 'mes'; const n = ++CARGA_N; // si se cambia el período mientras carga, gana el último pedido
   const mq = (per==='todo' ? '' : 'desde='+desdeStr(per)+'&hasta='+diaAR(Date.now())) + (op&&op.refrescar ? '&refrescar=1' : '');
-  const [rl, ev, est, mc] = await Promise.all([
+  const [rl, ev, est, mc, sem] = await Promise.all([
     api('/api/leads/resumen?desde='+desdeStr(per), {headers:H()}).catch(()=>null),
     api('/api/mesa/evolucion', {headers:H()}).catch(()=>null),
     api('/api/mesa/gasto-ads/estado', {headers:H()}).catch(()=>null),
-    api('/api/mesa/meta-campanas?'+mq, {headers:H()}).catch(e=>({error:e.message}))
+    api('/api/mesa/meta-campanas?'+mq, {headers:H()}).catch(e=>({error:e.message})),
+    (!MSEM || (op&&op.refrescar)) ? api('/api/mesa/meta-semanal'+(op&&op.refrescar?'?refrescar=1':''), {headers:H()}).catch(e=>({conectado:true, error:e.message})) : Promise.resolve(MSEM)
   ]);
   if (n !== CARGA_N) return;
   if (rl){ RESL = rl; RESL.per = per; }
   if (ev){ EVO = ev.meses; EVOX = {camp: ev.gastoPorCampana||[], meta: ev.mesesDeMeta||[]}; }
   if (est){ ADSEST = est; ADSCON = est.conectado; }
+  if (sem) MSEM = sem;
   MCAMP = Object.assign({}, mc||{}, {per}); ALIAS = (mc && mc.alias) || ALIAS || {};
   if (VISTA==='resumen') pintarResumen();
 }
@@ -885,6 +894,51 @@ function campTabla(camp, MC){
    <div class="tip" style="margin-top:6px">Invertido, impresiones, clics y mensajes vienen de Meta para el período elegido (incluye campañas pausadas, archivadas o eliminadas que gastaron en esas fechas). Leads son los que escribieron en el período (Azuite y WhatsApp), vinculados a la campaña por el anuncio desde el que escribieron. Compraron / Ventas / Vendido: se cruza el teléfono de cada lead con la base de clientes (todas las sucursales) y se cuentan sus ventas no anuladas desde que escribió. "Sin vincular" = leads cuya campaña no se encontró en Meta; "(sin campaña)" = contacto directo u orgánico. Abiertas, ganadas y perdidas son del CRM.</div>${compradoresTabla(MC)}`;
 }
 // Los teléfonos que terminaron en venta (cruce lead → cliente → ventas posteriores a su primer mensaje), con su campaña.
+function metaKpis(camp, MC){
+  if (!MC || MC.per===undefined) return '';
+  const m = camp.filter(r=>r.meta); if (!m.length) return '';
+  const t = m.reduce((a,r)=>({inv:a.inv+(r.inv||0), msj:a.msj+(r.mensajes||0), cp:a.cp+(r.compraron||0), vt:a.vt+(r.ventas||0), ars:a.ars+(r.montoARS||0), ld:a.ld+(r.leads||0)}), {inv:0,msj:0,cp:0,vt:0,ars:0,ld:0});
+  const ret = t.inv ? t.ars/t.inv : 0;
+  return `<div class="kp" data-w="metakpi" data-t="Meta: números clave">
+    <div class="k"><span>Invertido</span><b>${money(t.inv)}</b><small>${(n=>n+' campaña'+(n===1?'':'s')+' con gasto')(m.filter(r=>r.inv).length)}</small></div>
+    <div class="k"><span>Mensajes</span><b>${t.msj.toLocaleString('es-AR')}</b><small>${t.msj?money(t.inv/t.msj)+' c/u':'—'} · ${t.ld} leads en el sistema</small></div>
+    <div class="k ok"><span>Compraron</span><b>${t.cp}</b><small>${t.msj?Math.round(t.cp/t.msj*1000)/10+'% de los mensajes':''} · ${t.vt} ventas</small></div>
+    <div class="k ok"><span>Vendido</span><b>${money(t.ars)}</b><small>${t.cp?money(t.ars/t.cp)+' por cliente':'—'}</small></div>
+    <div class="k ${ret?(ret>=1?'ok':'bad'):''}"><span>Retorno</span><b>${ret?ret.toFixed(1).replace('.',',')+'x':'—'}</b><small>vendido ÷ invertido</small></div>
+    <div class="k"><span>Costo por venta</span><b>${t.cp?money(t.inv/t.cp):'—'}</b><small>invertido ÷ clientes que compraron</small></div></div>`;
+}
+function fatigaBox(){
+  const F = MSEM && MSEM.fatiga; if (!MSEM || !MSEM.conectado) return '';
+  if (!F || !F.length) return `<div class="bx" data-w="fatiga" data-t="Campañas fatigadas" style="padding:8px 14px"><h3 style="margin:0">✅ Ninguna campaña activa muestra fatiga</h3><div class="tip">Se compara cada semana con el promedio de las 3 anteriores: frecuencia, CTR, costo por mensaje y CPM. Si una se fatiga, avisa en la campanita y por mail.</div></div>`;
+  return `<div class="bx" data-w="fatiga" data-t="Campañas fatigadas" style="border-left:4px solid var(--bad)"><h3>⚠ Campañas que se están fatigando (${F.length})</h3>${F.map(x=>`<div style="margin:8px 0 10px"><b>${esc(x.nombre)}</b> <span class="tip" style="color:${x.nivel==='alta'?'var(--bad)':'var(--warm)'};font-weight:800">${x.nivel==='alta'?'urgente':'atención'}</span><ul class="l" style="margin:4px 0">${x.señales.map(y=>`<li>${esc(y)}</li>`).join('')}</ul><div class="tip"><b>Qué hacer:</b> ${esc(x.recomendacion)}</div></div>`).join('')}<div class="tip">Últimos 7 días contra el promedio de las 3 semanas anteriores.</div></div>`;
+}
+function semanalBox(){
+  if (!MSEM) return '<div class="tip">Cargando…</div>';
+  if (!MSEM.conectado) return '<div class="tip">Falta conectar la cuenta publicitaria de Meta.</div>';
+  if (MSEM.error || MSEM.errorMeta) return `<div class="err" style="display:block">${esc(MSEM.error||MSEM.errorMeta)}</div>`;
+  const T = MSEM.total||[]; if (!T.length) return '<div class="tip">Sin datos.</div>';
+  const fd = d => d.slice(8)+'/'+d.slice(5,7), k = v => v>=1e6 ? (v/1e6).toFixed(1).replace('.',',')+' M' : v>=1e3 ? Math.round(v/1e3)+' mil' : String(Math.round(v));
+  const W = 720, Hh = 190, pl = 46, pr = 40, pt = 14, pb = 40, g = (W-pl-pr)/T.length, ih = Hh-pt-pb;
+  const mxg = Math.max(1,...T.map(w=>w.gasto)), mxm = Math.max(1,...T.map(w=>w.mensajes));
+  const yg = v => pt+ih-Math.round(v/mxg*ih), ym = v => pt+ih-Math.round(v/mxm*ih);
+  const bars = T.map((w,i)=>{ const x = pl+i*g, bw = g*.55; return `<g><title>Semana ${fd(w.desde)} al ${fd(w.hasta)}\n${money(w.gasto)} invertidos\n${w.mensajes} mensajes${w.mensajes?' ('+money(w.gasto/w.mensajes)+' c/u)':''}\nCTR ${String(w.ctr).replace('.',',')}%\n${w.leads} leads · ${w.compraron} compraron · ${money(w.vendido)}</title><rect x="${x+(g-bw)/2}" y="${yg(w.gasto)}" width="${bw}" height="${Math.max(w.gasto?2:0,yg(0)-yg(w.gasto))}" rx="3" fill="var(--cold)" opacity=".35"/></g>`
+    + `<text x="${x+g/2}" y="${pt+ih+13}" font-size="9.5" text-anchor="middle" fill="var(--mute)">${fd(w.desde)}</text>`
+    + `<text x="${x+g/2}" y="${pt+ih+28}" font-size="10" font-weight="800" text-anchor="middle" fill="${w.compraron?'var(--ok)':'var(--mute)'}">${w.compraron?'🛒 '+w.compraron:'—'}</text>`; }).join('');
+  const pts = T.map((w,i)=>[pl+i*g+g/2, ym(w.mensajes)]);
+  const line = `<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="var(--violet)" stroke-width="2.5" stroke-linejoin="round"/>` + pts.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="var(--panel)" stroke="var(--violet)" stroke-width="2"/><text x="${p[0]}" y="${p[1]-7}" font-size="9.5" font-weight="700" text-anchor="middle" fill="var(--violet)">${T[i].mensajes}</text>`).join('');
+  const ax = [0,mxg/2,mxg].map(v=>`<text x="${pl-5}" y="${yg(v)+3}" font-size="9.5" text-anchor="end" fill="var(--cold)">$ ${k(v)}</text><line x1="${pl}" x2="${W-pr}" y1="${yg(v)}" y2="${yg(v)}" stroke="var(--line)"/>`).join('');
+  const lg = (c,t,o)=>`<span style="display:inline-flex;align-items:center;gap:5px;margin-right:14px"><i style="width:10px;height:10px;border-radius:3px;background:${c};opacity:${o||1};display:inline-block"></i>${t}</span>`;
+  const svg = `<div class="tip" style="margin:0 0 4px">${lg('var(--cold)','Invertido',.4)}${lg('var(--violet)','Mensajes (Meta)')}${lg('var(--ok)','🛒 Compraron (leads de esa semana)')}</div><svg viewBox="0 0 ${W} ${Hh}" style="width:100%;height:auto">${ax}${bars}${line}</svg>`;
+  // por campaña: última semana contra el promedio de las 3 anteriores
+  const C = (MSEM.campanas||[]);
+  const flecha = (u,b,malo) => { if (!b || !u) return ''; const p = Math.round((u/b-1)*100); if (Math.abs(p) < 10) return `<small class="tip"> =</small>`; const peor = malo==='sube' ? p>0 : p<0; return `<small style="color:${peor?'var(--bad)':'var(--ok)'};font-weight:800"> ${p>0?'▲':'▼'}${Math.abs(p)}%</small>`; };
+  const mini = arr => { const mx = Math.max(1,...arr); return `<svg viewBox="0 0 80 20" width="80" height="20"><polyline points="${arr.map((v,i)=>(i*80/(arr.length-1)).toFixed(1)+','+(18-v/mx*16).toFixed(1)).join(' ')}" fill="none" stroke="var(--violet)" stroke-width="1.6"/></svg>`; };
+  const filas = C.map(c=>{ const s = c.sem, u = s[s.length-1], prev = s.slice(-4,-1).filter(w=>w.gasto>0), av = key => prev.length ? prev.reduce((t,w)=>t+w[key],0)/prev.length : 0;
+    const cmU = u.mensajes ? u.gasto/u.mensajes : 0, cmB = av('mensajes') ? av('gasto')/av('mensajes') : 0; const cp = s.reduce((t,w)=>t+w.compraron,0), vd = s.reduce((t,w)=>t+w.vendido,0), gt = s.reduce((t,w)=>t+w.gasto,0);
+    const fat = (MSEM.fatiga||[]).some(x=>x.id===c.id);
+    return `<tr${fat?' style="background:rgba(220,38,38,.06)"':''}><td title="${esc(c.nombre)}">${fat?'⚠ ':''}${esc(c.nombre)}</td><td>${u.gasto?money(u.gasto):'—'}</td><td>${u.mensajes}${flecha(u.mensajes, av('mensajes'), 'baja')}</td><td>${cmU?money(cmU):'—'}${flecha(cmU, cmB, 'sube')}</td><td>${u.ctr?String(u.ctr).replace('.',',')+'%':'—'}${flecha(u.ctr, av('ctr'), 'baja')}</td><td class="${u.frecuencia>=3?'bad':''}">${u.frecuencia?String(u.frecuencia).replace('.',','):'—'}</td><td>${mini(s.map(w=>w.mensajes))}</td><td class="vt">${cp}</td><td class="vt">${money(vd)}</td><td>${gt&&vd?(vd/gt).toFixed(1).replace('.',',')+'x':'—'}</td></tr>`; }).join('');
+  return svg + (C.length ? `<div style="overflow:auto;margin-top:8px"><table class="rt"><thead><tr><th>Campaña</th><th>Invertido 7 días</th><th>Mensajes 7 días</th><th>Costo x mensaje</th><th>CTR</th><th title="Veces que cada persona vio el anuncio en la semana. Más de 3 = el público ya está cansado.">Frecuencia</th><th>Mensajes 8 sem.</th><th class="vt">Compraron 8 sem.</th><th class="vt">Vendido 8 sem.</th><th>Retorno 8 sem.</th></tr></thead><tbody>${filas}</tbody></table></div><div class="tip" style="margin-top:6px">Las flechas comparan los últimos 7 días con el promedio de las 3 semanas anteriores (rojo = empeora). Sirve para decidir a qué campaña subirle o bajarle presupuesto.</div>` : '');
+}
 function compradoresTabla(MC){
   if (!MC || !MC.compradores) return '';
   const L = MC.compradores, tA = L.reduce((t,x)=>t+x.montoARS,0), tU = L.reduce((t,x)=>t+x.montoUSD,0);
@@ -1008,6 +1062,7 @@ document.addEventListener('keydown', e => { if (e.key==='Escape' && !$('caj').hi
   cargarResp();
   await cargar();
   { const q = new URLSearchParams(location.search).get('abrir'); if (q && ITEMS.some(i=>i.id===q)) abrir(q); } // enlace desde la campanita
+  if (new URLSearchParams(location.search).get('vista')==='resumen') setV('resumen');
   if (!ITEMS.length) $('tab').querySelector('[data-e=hoy] .cards').innerHTML = '<div class="vacioc"><big>💬</big>Todavía no hay conversaciones derivadas.<br>Cuando el bot pase una a un asesor, aparece acá.<br><br><button class="btn sm" id="cej">Cargar conversaciones de ejemplo</button></div>', $('cej').onclick = () => ejemplos(true);
   document.addEventListener('scroll', () => { ULT_SCROLL = Date.now(); }, true); document.addEventListener('wheel', () => { ULT_SCROLL = Date.now(); }, { passive: true, capture: true }); document.addEventListener('touchmove', () => { ULT_SCROLL = Date.now(); }, { passive: true, capture: true });
   // Pulso cada 4 segundos (consulta liviana): si llegó un mensaje o cambió algo, se recarga ya, sin esperar los 20 segundos.

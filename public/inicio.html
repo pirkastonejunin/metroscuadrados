@@ -1296,7 +1296,7 @@ function toggleNotifPanel(){
   if (abriendo) renderNotifPanel();
 }
 // Avisos agrupados por módulo (16/11/2026, pedido de Mato): cada grupo con su título y cantidad, en un orden fijo.
-const NOTIF_GRUPOS = [['Comercial · CRM y visitas',['crm','crm_sin_decidir','meta_token','visita']],['Ventas',['venta_sin_entregar','venta_sin_cobrar']],['Compras',['pedido_proveedor','orden_compra','compra_por_pagar']],['Tesorería',['cheque_vencido','cheque_por_vencer','caja_sin_cerrar']],['Stock',['stock_bajo']],['Obras',['obra']],['Recordatorios',['recordatorio']]];
+const NOTIF_GRUPOS = [['Comercial · CRM y visitas',['crm','crm_sin_decidir','meta_token','meta_fatiga','visita']],['Ventas',['venta_sin_entregar','venta_sin_cobrar']],['Compras',['pedido_proveedor','orden_compra','compra_por_pagar']],['Tesorería',['cheque_vencido','cheque_por_vencer','caja_sin_cerrar']],['Stock',['stock_bajo']],['Obras',['obra']],['Recordatorios',['recordatorio']]];
 function notifAgrupadas(items, htmlItem){
   const usados = new Set(); let out = '';
   const bloque = (titulo, lista) => { if (!lista.length) return; out += `<div class="notif-grupo" style="padding:6px 14px;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);background:var(--bg);border-bottom:1px solid var(--border)">${notifEscapeHtml(titulo)} · ${lista.length}</div>` + lista.map(htmlItem).join(''); };
@@ -1315,6 +1315,7 @@ function irANotificacion(tipo, id){
   toggleNotifPanel();
   if (tipo === 'crm') location.href = '/crm.html?abrir=crm-' + id;
   else if (tipo === 'meta_token') location.href = '/mesa.html';
+  else if (tipo === 'meta_fatiga') location.href = '/mesa.html?vista=resumen';
   else if (tipo === 'crm_sin_decidir') location.href = '/mesa.html?abrir=' + id;
   else if (tipo === 'visita') location.href = '/admin-visitas.html?abrir=visita-' + id;
   else if (tipo === 'obra') location.href = '/admin-obras.html?abrir=obra-' + id;

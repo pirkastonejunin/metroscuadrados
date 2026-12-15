@@ -270,6 +270,7 @@ async function sincronizacionDiariaMeta(db) {
   const corte = new Date(Date.now() - 3 * 3600000); // cada 3 h, para que el mes en curso no quede atrasado
   try { const r = await db.collection('configuracion').updateOne({ _id: SYNC_ID, $or: [{ intentoAt: { $exists: false } }, { intentoAt: { $lt: corte } }] }, { $set: { intentoAt: new Date() } }, { upsert: true }); if (!r.modifiedCount && !r.upsertedCount) return; } catch (e) { return; } // otro proceso ya la tomó (o la hizo hace poco)
   try { await sincronizarMetaYRegistrar(db, new ObjectId(org)); } catch (e) { console.error('[mesa] sync Meta Ads:', e.message); }
+  try { await revisarFatiga(db); } catch (e) { console.error('[mesa] fatiga Meta Ads:', e.message); }
 }
 if (process.env.MONGODB_URI) setInterval(async () => { try { await sincronizacionDiariaMeta(await getDb()); } catch (e) {} }, 30 * 60 * 1000).unref();
 router.post('/gasto-ads/sincronizar', auth, async (req, res) => {
@@ -314,15 +315,9 @@ function clavesTel(t) {
   return [...out];
 }
 const fechaOk = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
-router.get('/meta-campanas', auth, async (req, res) => {
-  try {
-    const db = await getDb(); const f = filtroOrg(req);
-    const hoy = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
-    const todo = !fechaOk(req.query.desde); const desde = todo ? null : String(req.query.desde); const hasta = fechaOk(req.query.hasta) ? String(req.query.hasta) : hoy;
-    const refrescar = req.query.refrescar === '1';
-    // 1) leads del período y sus ventas. El cruce se hace por TELÉFONO contra la base de clientes (única para todas las sucursales):
-    //    el lead puede haberse guardado antes de que existiera la ficha del cliente, así que no alcanza con su clienteId.
-    const m = Object.assign({}, f); if (!todo) m.creadoOrigen = { $gte: new Date(desde + 'T00:00:00-03:00'), $lte: new Date(hasta + 'T23:59:59-03:00') };
+// Leads que cumplen `match` con sus ventas posteriores. El cruce es por TELÉFONO contra la base de clientes (única para todas las sucursales):
+// el lead puede haberse guardado antes de que existiera la ficha del cliente, así que no alcanza con su clienteId.
+async function leadsConVentas(db, m, refrescar) {
     const leadsP = await db.collection('leads_whatsapp').find(m).project({ tel10: 1, telefono: 1, nombre: 1, campana: 1, anuncio: 1, creadoOrigen: 1, createdAt: 1, clienteId: 1 }).limit(20000).toArray();
     const telCli = await memoMeta('telCli', 10, async () => { const mp = new Map();
       for (const c of await db.collection('clientes').find({}).project({ telefono: 1, celular: 1 }).toArray())
@@ -336,11 +331,25 @@ router.get('/meta-campanas', auth, async (req, res) => {
     const lc = [...todosCid.values()];
     for (let k = 0; k < lc.length; k += 2000) for (const v of await db.collection('ventas').find({ clienteId: { $in: lc.slice(k, k + 2000) }, estado: { $ne: 'anulada' }, tipoComprobante: { $nin: ['nota_credito', 'nota_debito'] }, fecha: { $gte: new Date(minFecha - 86400000) } }).project({ clienteId: 1, fecha: 1, total: 1, moneda: 1, numero: 1 }).toArray()) {
       const a = ventasDe.get(String(v.clienteId)) || []; a.push(v); ventasDe.set(String(v.clienteId), a); }
-    const gm = new Map(); const compradoresRaw = [];
-    for (const l of leadsP) {
+    return leadsP.map(l => {
       const cids = cidsDe.get(String(l._id)) || []; const desdeL = fechaLead(l).getTime() - 86400000; // un día de margen por la hora de carga
       const vs = []; const vistosV = new Set(); for (const cid of cids) for (const v of (ventasDe.get(cid) || [])) if (new Date(v.fecha).getTime() >= desdeL && !vistosV.has(String(v._id))) { vistosV.add(String(v._id)); vs.push(v); }
       const ars = vs.filter(v => v.moneda !== 'USD').reduce((t, v) => t + (v.total || 0), 0), usd = vs.filter(v => v.moneda === 'USD').reduce((t, v) => t + (v.total || 0), 0);
+      return { l, cids, vs, ars, usd, fecha: fechaLead(l) };
+    });
+}
+router.get('/meta-campanas', auth, async (req, res) => {
+  try {
+    const db = await getDb(); const f = filtroOrg(req);
+    const hoy = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+    const todo = !fechaOk(req.query.desde); const desde = todo ? null : String(req.query.desde); const hasta = fechaOk(req.query.hasta) ? String(req.query.hasta) : hoy;
+    const refrescar = req.query.refrescar === '1';
+    // 1) leads del período y sus ventas. El cruce se hace por TELÉFONO contra la base de clientes (única para todas las sucursales):
+    //    el lead puede haberse guardado antes de que existiera la ficha del cliente, así que no alcanza con su clienteId.
+    const m = Object.assign({}, f); if (!todo) m.creadoOrigen = { $gte: new Date(desde + 'T00:00:00-03:00'), $lte: new Date(hasta + 'T23:59:59-03:00') };
+    const cruce = await leadsConVentas(db, m, refrescar);
+    const gm = new Map(); const compradoresRaw = [];
+    for (const { l, cids, vs, ars, usd } of cruce) {
       const key = String(l.campana || '') + '\u0001' + String(l.anuncio || '');
       const g = gm.get(key) || { _id: { c: l.campana || '', a: l.anuncio || '' }, leads: 0, clientes: 0, compraron: 0, ventas: 0, montoARS: 0, montoUSD: 0 };
       g.leads++; if (cids.length) g.clientes++; if (vs.length) { g.compraron++; g.ventas += vs.length; g.montoARS += ars; g.montoUSD += usd; compradoresRaw.push({ l, vs, ars, usd, cid: cids[0] }); }
@@ -391,6 +400,102 @@ router.get('/meta-campanas', auth, async (req, res) => {
     const items = [...porId.values()].map(c => Object.assign(c, { gasto: red(c.gasto), montoARS: red(c.montoARS), montoUSD: red(c.montoUSD), costoMensaje: c.mensajes ? red(c.gasto / c.mensajes) : 0, costoLead: c.leads ? red(c.gasto / c.leads) : 0, ventas: c.ventas || 0, costoVenta: c.compraron ? red(c.gasto / c.compraron) : 0 }))
       .sort((x, y) => (y.gasto - x.gasto) || (y.leads - x.leads));
     res.json({ conectado, errorMeta, desde: desde || null, hasta, items, sinVincular: [...sinVincular.values()].map(e => Object.assign(e, { montoARS: red(e.montoARS), montoUSD: red(e.montoUSD) })).sort((x, y) => y.leads - x.leads), alias, compradores, at: new Date() });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+// ---- Evolución semanal por campaña y alerta de fatiga ----
+// Semanas de 7 días que terminan hoy (la última es "últimos 7 días"). Meta las arma solo con time_increment=7.
+const N_SEMANAS = 8;
+function rangoSemanas(n) { const hoy = new Date(Date.now() - 3 * 3600000); const d = x => new Date(hoy.getTime() - x * 86400000).toISOString().slice(0, 10); return { since: d(7 * n - 1), until: d(0) }; }
+async function mapasAnuncios(refrescar) {
+  const ads = await memoMeta('anuncios', 60, () => insightsMeta({ level: 'ad', fields: 'ad_id,ad_name,campaign_id,campaign_name', date_preset: 'maximum' }), refrescar).catch(() => []);
+  const anuncioA = new Map(), nombreA = new Map();
+  for (const a of ads) { anuncioA.set(String(a.ad_id), String(a.campaign_id)); if (a.ad_name) nombreA.set(nrmCamp(a.ad_name), String(a.campaign_id)); if (a.campaign_name) nombreA.set(nrmCamp(a.campaign_name), String(a.campaign_id)); }
+  return { anuncioA, nombreA, idDe: l => anuncioA.get(String(l.anuncio || '')) || nombreA.get(nrmCamp(l.campana)) || nombreA.get(nrmCamp(l.anuncio)) || null };
+}
+async function semanalMeta(refrescar) {
+  const r = rangoSemanas(N_SEMANAS);
+  const [filas, est] = await Promise.all([
+    memoMeta('sem|' + r.until, 30, () => insightsMeta({ level: 'campaign', fields: 'campaign_id,campaign_name,spend,impressions,reach,frequency,inline_link_clicks,inline_link_click_ctr,cpm,actions', time_increment: 7, time_range: JSON.stringify(r) }), refrescar),
+    memoMeta('estados', 10, () => graphMeta('/campaigns', { fields: 'id,name,effective_status,daily_budget,lifetime_budget' }), refrescar).catch(() => [])
+  ]);
+  const estado = new Map(est.map(c => [String(c.id), c.effective_status]));
+  const semanas = []; for (let i = N_SEMANAS - 1; i >= 0; i--) { const h = new Date(new Date(r.until + 'T12:00:00Z').getTime() - 7 * i * 86400000); semanas.push({ desde: new Date(h.getTime() - 6 * 86400000).toISOString().slice(0, 10), hasta: h.toISOString().slice(0, 10) }); }
+  const idx = d => semanas.findIndex(s => s.desde === String(d || '').slice(0, 10));
+  const camp = new Map();
+  for (const f of filas) { const i = idx(f.date_start); if (i < 0) continue; const id = String(f.campaign_id);
+    const c = camp.get(id) || { id, nombre: f.campaign_name || '', estado: estado.get(id) || '', sem: semanas.map(() => ({ gasto: 0, impresiones: 0, alcance: 0, frecuencia: 0, clics: 0, ctr: 0, cpm: 0, mensajes: 0 })) };
+    c.sem[i] = { gasto: Number(f.spend) || 0, impresiones: Number(f.impressions) || 0, alcance: Number(f.reach) || 0, frecuencia: Number(f.frequency) || 0, clics: Number(f.inline_link_clicks) || 0, ctr: Number(f.inline_link_click_ctr) || 0, cpm: Number(f.cpm) || 0, mensajes: accion(f.actions, ACCION_MENSAJES) };
+    camp.set(id, c); }
+  return { semanas, campanas: [...camp.values()] };
+}
+// Fatiga: se compara la última semana con el promedio de las 3 anteriores (con gasto). Señales: frecuencia alta, CTR que cae,
+// costo por mensaje que sube, CPM que sube y menos mensajes con la misma plata. Dos o más señales = campaña fatigada.
+function evaluarFatiga(campanas) {
+  const out = [];
+  for (const c of campanas) {
+    const s = c.sem; const u = s[s.length - 1]; const prev = s.slice(-4, -1).filter(x => x.gasto > 0);
+    if (!u || u.gasto <= 0 || prev.length < 2) continue;
+    if (c.estado && !['ACTIVE', 'WITH_ISSUES', 'IN_PROCESS'].includes(c.estado)) continue;
+    const avg = k => prev.reduce((t, x) => t + x[k], 0) / prev.length;
+    const bG = avg('gasto'), bM = avg('mensajes'), bCtr = avg('ctr'), bCpm = avg('cpm');
+    const cpmU = u.mensajes ? u.gasto / u.mensajes : null, cpmB = bM ? bG / bM : null;
+    const señales = []; let peso = 0; const pct = (a, b) => Math.round((a / b - 1) * 100);
+    if (u.frecuencia >= 3) { señales.push('Frecuencia alta: cada persona vio el anuncio ' + u.frecuencia.toFixed(1).replace('.', ',') + ' veces en la semana'); peso += u.frecuencia >= 4 ? 2 : 1; }
+    if (bCtr > 0 && u.ctr > 0 && u.ctr <= bCtr * 0.75) { señales.push('El CTR bajó ' + Math.abs(pct(u.ctr, bCtr)) + '% (' + u.ctr.toFixed(2).replace('.', ',') + '% contra ' + bCtr.toFixed(2).replace('.', ',') + '%)'); peso++; }
+    if (cpmB && bM >= 3) { if (cpmU === null) { señales.push('No trajo mensajes esta semana (venía con ' + Math.round(bM) + ' por semana)'); peso += 2; }
+      else if (cpmU >= cpmB * 1.35) { señales.push('El costo por mensaje subió ' + pct(cpmU, cpmB) + '% ($ ' + Math.round(cpmU).toLocaleString('es-AR') + ' contra $ ' + Math.round(cpmB).toLocaleString('es-AR') + ')'); peso += cpmU >= cpmB * 1.7 ? 2 : 1; } }
+    if (bCpm > 0 && u.cpm >= bCpm * 1.3) { señales.push('Llegar a 1.000 personas cuesta ' + pct(u.cpm, bCpm) + '% más (CPM)'); peso++; }
+    if (bM >= 3 && u.gasto >= bG * 0.8 && u.mensajes <= bM * 0.7 && u.mensajes > 0) { señales.push('Con la misma plata trajo ' + Math.abs(pct(u.mensajes, bM)) + '% menos mensajes'); peso++; }
+    if (señales.length >= 2 || peso >= 3) out.push({ id: c.id, nombre: c.nombre, nivel: peso >= 4 ? 'alta' : 'media', señales,
+      recomendacion: u.frecuencia >= 3 ? 'Renová los anuncios (imagen/video y texto nuevos) o ampliá el público; si no, bajale presupuesto.' : 'Revisá los anuncios de esta campaña: probá creatividades nuevas y pasá presupuesto a la que mejor rinde.' });
+  }
+  return out.sort((a, b) => (b.nivel === 'alta') - (a.nivel === 'alta'));
+}
+const FATIGA_ID = 'metaAdsFatiga';
+// Corre con la sincronización (cada 3 h): guarda las campañas fatigadas (las lee la campanita) y manda un mail la primera vez que se detecta cada una en la semana.
+async function revisarFatiga(db) {
+  const { campanas } = await semanalMeta(true); const items = evaluarFatiga(campanas);
+  const prev = (await db.collection('configuracion').findOne({ _id: FATIGA_ID })) || {}; const avisadas = Object.assign({}, prev.avisadas || {});
+  const nuevas = items.filter(x => !avisadas[x.id] || Date.now() - new Date(avisadas[x.id]).getTime() > 7 * 86400000);
+  if (nuevas.length) {
+    try {
+      const correo = require('./correo'); const rd = await db.collection('resumen_diario_config').findOne({ _id: 'global' }); let para = correo.mailsValidos(rd && rd.destinatarios);
+      if (!para.length) { const c = await db.collection('correo_config').findOne({ _id: 'global' }); para = correo.mailsValidos(c && c.email); }
+      if (para.length) {
+        const e = t => String(t).replace(/[<>&]/g, '');
+        const html = '<div style="font-family:Arial,sans-serif;color:#222"><h2 style="margin:0 0 8px">Campañas de Meta que se están fatigando</h2>' + nuevas.map(x => '<div style="margin:12px 0;padding:10px 12px;border-left:4px solid ' + (x.nivel === 'alta' ? '#dc2626' : '#d97706') + ';background:#fafafa"><b>' + e(x.nombre) + '</b><ul style="margin:6px 0">' + x.señales.map(y => '<li>' + e(y) + '</li>').join('') + '</ul><div><b>Qué hacer:</b> ' + e(x.recomendacion) + '</div></div>').join('') + '<p style="color:#666;font-size:12px">Comparación de los últimos 7 días contra el promedio de las 3 semanas anteriores. Detalle en CRM → Resumen.</p></div>';
+        await correo.enviarMail(db, { para, asunto: 'Meta Ads: ' + nuevas.length + ' campaña' + (nuevas.length === 1 ? '' : 's') + ' para revisar', html });
+      }
+      nuevas.forEach(x => { avisadas[x.id] = new Date(); });
+    } catch (e) { console.error('[mesa] mail fatiga Meta:', e.message); }
+  }
+  await db.collection('configuracion').updateOne({ _id: FATIGA_ID }, { $set: { at: new Date(), items, avisadas } }, { upsert: true });
+  return items;
+}
+router.get('/meta-semanal', auth, async (req, res) => {
+  try {
+    if (!(process.env.META_ADS_TOKEN && process.env.META_AD_ACCOUNT_ID)) return res.json({ conectado: false });
+    const db = await getDb(); const refrescar = req.query.refrescar === '1';
+    let sem, errorMeta = null; try { sem = await semanalMeta(refrescar); } catch (e) { errorMeta = e.message; sem = { semanas: [], campanas: [] }; }
+    const { semanas, campanas } = sem;
+    // leads y ventas del sistema por semana y por campaña (la semana en que escribió)
+    const ms = { idDe: () => null }; Object.assign(ms, await mapasAnuncios(refrescar));
+    const totSys = semanas.map(() => ({ leads: 0, compraron: 0, vendido: 0 })); const porCamp = new Map();
+    if (semanas.length) {
+      const cruce = await leadsConVentas(db, Object.assign({}, filtroOrg(req), { creadoOrigen: { $gte: new Date(semanas[0].desde + 'T00:00:00-03:00') } }), refrescar);
+      for (const x of cruce) { const d = new Date(x.fecha.getTime() - 3 * 3600000).toISOString().slice(0, 10); const i = semanas.findIndex(s => d >= s.desde && d <= s.hasta); if (i < 0) continue;
+        const add = o => { o.leads++; if (x.vs.length) { o.compraron++; o.vendido += x.ars; } };
+        add(totSys[i]); const id = ms.idDe(x.l); if (id) { const a = porCamp.get(id) || semanas.map(() => ({ leads: 0, compraron: 0, vendido: 0 })); add(a[i]); porCamp.set(id, a); } }
+    }
+    const red = n => Math.round(n);
+    const total = semanas.map((s, i) => { const o = { desde: s.desde, hasta: s.hasta, gasto: 0, impresiones: 0, clics: 0, mensajes: 0 };
+      for (const c of campanas) { const w = c.sem[i]; o.gasto += w.gasto; o.impresiones += w.impresiones; o.clics += w.clics; o.mensajes += w.mensajes; }
+      return Object.assign(o, { gasto: red(o.gasto), ctr: o.impresiones ? Math.round(o.clics / o.impresiones * 10000) / 100 : 0, leads: totSys[i].leads, compraron: totSys[i].compraron, vendido: red(totSys[i].vendido) }); });
+    const fat = (await db.collection('configuracion').findOne({ _id: FATIGA_ID })) || {};
+    const fatiga = errorMeta ? (fat.items || []) : evaluarFatiga(campanas);
+    res.json({ conectado: true, errorMeta, semanas, total, fatiga,
+      campanas: campanas.filter(c => c.sem.some(w => w.gasto > 0)).map(c => ({ id: c.id, nombre: c.nombre, estado: c.estado, sem: c.sem.map((w, i) => Object.assign({}, w, { gasto: red(w.gasto), frecuencia: Math.round(w.frecuencia * 10) / 10, ctr: Math.round(w.ctr * 100) / 100, cpm: red(w.cpm) }, (porCamp.get(c.id) || [])[i] || { leads: 0, compraron: 0, vendido: 0 })) }))
+        .sort((a, b) => b.sem[b.sem.length - 1].gasto - a.sem[a.sem.length - 1].gasto), at: new Date() });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 // Lo que se gastó en Meta Ads por mes (se carga a mano desde el Resumen; después se puede traer solo de la cuenta publicitaria).

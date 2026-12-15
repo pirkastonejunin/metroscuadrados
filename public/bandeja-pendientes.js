@@ -11,7 +11,7 @@
     media: { rotulo: 'Media', color: '#d98324', fondo: 'rgba(217,131,36,.14)', orden: 1 },
     baja: { rotulo: 'Baja', color: '#2f855a', fondo: 'rgba(47,133,90,.13)', orden: 2 }
   };
-  const GRUPOS = [['Recordatorios', ['recordatorio']], ['Comercial · CRM y visitas', ['crm', 'crm_sin_decidir', 'meta_token', 'visita']], ['Ventas', ['venta_sin_entregar', 'venta_sin_cobrar']], ['Compras', ['pedido_proveedor', 'orden_compra', 'compra_por_pagar']], ['Tesorería', ['cheque_vencido', 'cheque_por_vencer', 'caja_sin_cerrar']], ['Stock', ['stock_bajo']], ['Obras', ['obra']]];
+  const GRUPOS = [['Recordatorios', ['recordatorio']], ['Comercial · CRM y visitas', ['crm', 'crm_sin_decidir', 'meta_token', 'meta_fatiga', 'visita']], ['Ventas', ['venta_sin_entregar', 'venta_sin_cobrar']], ['Compras', ['pedido_proveedor', 'orden_compra', 'compra_por_pagar']], ['Tesorería', ['cheque_vencido', 'cheque_por_vencer', 'caja_sin_cerrar']], ['Stock', ['stock_bajo']], ['Obras', ['obra']]];
   const moduloDe = t => { const g = GRUPOS.find(x => x[1].indexOf(t) >= 0); return g ? g[0] : 'Otros'; };
   const CLAVE_AGRUPAR = 'pn_bandeja_agrupar';
   const esc = x => String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,6 +23,7 @@
     if (tipo === 'recordatorio') return it.link || '';
     if (tipo === 'crm') return '/crm.html?abrir=crm-' + id;
     if (tipo === 'meta_token') return '/mesa.html';
+      if (tipo === 'meta_fatiga') return '/mesa.html?vista=resumen';
     if (tipo === 'crm_sin_decidir') return '/mesa.html?abrir=' + id;
     if (tipo === 'visita') return '/admin-visitas.html?abrir=visita-' + id;
     if (tipo === 'obra') return '/admin-obras.html?abrir=obra-' + id;
