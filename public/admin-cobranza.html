@@ -65,6 +65,8 @@
   #loginScreen{display:flex;align-items:center;justify-content:center;height:100vh;padding:16px;}
   #loginScreen .card{width:300px;text-align:center;}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .nc-ov{position:fixed;inset:0;background:rgba(17,20,24,.45);z-index:350;display:flex;align-items:flex-start;justify-content:center;padding:5vh 12px;overflow-y:auto;}
+  .nc-ov > .card{width:100%;max-width:820px;margin:0 0 5vh;box-shadow:0 12px 40px rgba(0,0,0,.3);}
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg:#121316; --card:#1c1e22; --text:#f4f5f6; --muted:#9aa0a8;
@@ -142,10 +144,10 @@
         <tbody id="cobranzasBody"><tr><td colspan="6" class="muted">Cargando...</td></tr></tbody>
       </table>
     </div>
-    <div class="card hidden" id="nuevaCobranzaCard">
-      <div style="display:flex;justify-content:space-between;align-items:center"><span></span><button class="btn small secondary" onclick="toggleNuevaCobranza(false)">Cerrar</button></div>
-      <h3 style="margin-top:0">Recibo a cuenta de cliente</h3>
-      <p class="muted" style="margin-top:-6px">Un cobro que no está atado a una venta puntual — reduce directamente el saldo de la cuenta corriente del cliente.</p>
+    <div class="nc-ov hidden" id="nuevaCobranzaOverlay" onmousedown="if(event.target===this)this.dataset.fondo='1'" onclick="if(event.target===this&&this.dataset.fondo==='1')toggleNuevaCobranza(false);this.dataset.fondo=''">
+    <div class="card" id="nuevaCobranzaCard">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h3 style="margin:0">Recibo a cuenta de cliente</h3><button class="btn small secondary" onclick="toggleNuevaCobranza(false)">Cerrar</button></div>
+      <p class="muted" style="margin-top:6px">Un cobro que no está atado a una venta puntual — reduce directamente el saldo de la cuenta corriente del cliente.</p>
       <div><label>Cliente *</label><div id="cbClienteCombo"></div></div>
       <div id="cbClienteInfo" class="hidden" style="margin-top:14px">
         <p class="muted" style="margin-bottom:4px">Saldo: <strong id="cbSaldoTexto"></strong></p>
@@ -207,6 +209,7 @@
           <button class="btn secondary" type="button" onclick="mpDesdeCB('point')">Cobrar con Point</button>
           <button class="btn secondary" type="button" onclick="mpDesdeCB('link')">Link de pago</button></div>
       </div>
+    </div>
     </div>
   </main>
 </div>
@@ -302,7 +305,6 @@ async function iniciarApp(){
       fetch('/api/clientes/' + encodeURIComponent(pre) + '/cuenta-corriente?limite=1', {headers: headersAuth()}).then(r => r.ok ? r.json() : null).then(d => {
         if (d && d.saldo > 0.005 && !document.getElementById('cbMonto').value) { document.getElementById('cbMonto').value = Math.round(d.saldo * 100) / 100; document.getElementById('cbMonto').select(); }
       }).catch(() => {}); } }
-  { const card = document.getElementById('nuevaCobranzaCard'); if (!card.classList.contains('hidden')) { const ir = () => card.scrollIntoView({behavior:'auto', block:'start'}); ir(); setTimeout(ir, 400); setTimeout(ir, 1200); } }
 }
 if (TOKEN) iniciarApp(); else document.getElementById('loginScreen').classList.remove('hidden');
 
@@ -765,9 +767,12 @@ async function anularCobranza(id){
     await cargarListaCobranzas();
   }catch(e){ alert(e.message); }
 }
+// La nueva cobranza se abre como ventana emergente (17/12/2026), no al final de la página.
 function toggleNuevaCobranza(mostrar){
-  document.getElementById('nuevaCobranzaCard').classList.toggle('hidden', !mostrar);
-  if (mostrar) document.getElementById('nuevaCobranzaCard').scrollIntoView({behavior:'smooth', block:'start'});
+  const ov = document.getElementById('nuevaCobranzaOverlay');
+  ov.classList.toggle('hidden', !mostrar);
+  document.body.style.overflow = mostrar ? 'hidden' : '';
+  if (mostrar) { ov.scrollTop = 0; setTimeout(() => { const b = document.getElementById('cbBuscar'); if (b && !document.getElementById('cbCliente').value) b.focus(); }, 50); }
 }
 
 // Imprimibles (3/10/2026) — ver el mismo helper en admin-ventas.html.
