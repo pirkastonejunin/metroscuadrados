@@ -215,6 +215,7 @@ function params(extra){
   return q;
 }
 
+const celdaCant = f => f.cantidad == null ? '' : num(f.cantidad) + (f.unidad ? ' <span class="muted">' + escapeHtml(f.unidad) + '</span>' : (f.cantidad ? ' <span class="muted" title="Mezcla unidades distintas">mixto</span>' : ''));
 const TITULO = { cliente:'Cliente', vendedor:'Vendedor', producto:'Producto', rubro:'Rubro' };
 async function cargar(){
   $('err').innerHTML = '';
@@ -227,6 +228,7 @@ async function cargar(){
   $('kImp').textContent = pesos(T.importe); $('kVen').textContent = T.ventas.toLocaleString('es-AR');
   $('kTic').textContent = T.ventas ? pesos(T.ticket) : '—'; $('kM2').textContent = num(T.m2);
   const det = d.agrupar === 'comprobante';
+  if (d.truncado) $('err').innerHTML = '<div class="err">Hay demasiadas ventas en el período: el informe muestra solo una parte. Acortá las fechas.</div>';
   if (!d.filas.length) { $('tHead').innerHTML = ''; $('tFoot').innerHTML = ''; $('tBody').innerHTML = '<tr><td class="vacio">No hay ventas con estos filtros.</td></tr>'; return; }
   if (det) {
     $('tHead').innerHTML = '<tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th>Vendedor</th><th>Estado</th><th class="n">m2</th><th class="n">Importe</th></tr>';
@@ -234,9 +236,9 @@ async function cargar(){
     $('tFoot').innerHTML = '<tr><td colspan="5">Total · ' + T.ventas + ' ventas' + (T.notasCredito ? ' y ' + T.notasCredito + ' nota' + (T.notasCredito > 1 ? 's' : '') + ' de crédito' : '') + '</td><td class="n">' + num(T.m2) + '</td><td class="n">' + pesos(T.importe) + '</td></tr>';
   } else {
     const max = Math.max(1, ...d.filas.map(f => Math.abs(f.importe)));
-    $('tHead').innerHTML = '<tr><th>' + TITULO[d.agrupar] + '</th><th class="n" title="Cantidad de ventas. Las notas de crédito no cuentan como venta.">Ventas</th><th class="n" title="Metros cuadrados vendidos (solo productos que se venden por m2), netos de notas de crédito.">m2</th><th class="n" title="Importe dividido cantidad de ventas.">Venta promedio</th><th class="n" title="Parte del total vendido en el período.">% del total</th><th class="n" title="Total con IVA y descuentos, en pesos, neto de notas de crédito.">Importe</th></tr>';
-    $('tBody').innerHTML = d.filas.map((f, i) => '<tr class="clic" data-i="' + i + '" title="' + (d.agrupar === 'rubro' ? 'Ver el detalle de ' : 'Ver los comprobantes de ') + escapeHtml(f.nombre) + '"><td>' + escapeHtml(f.nombre) + '</td><td class="n">' + f.ventas + '</td><td class="n">' + (f.m2 ? num(f.m2) : '') + '</td><td class="n">' + pesos(f.ticket) + '</td><td class="n">' + num(f.participacion) + ' %</td><td class="n"><div class="barra-imp"><div class="pista"><div style="width:' + Math.max(0, f.importe) / max * 100 + '%"></div></div>' + pesos(f.importe) + '</div></td></tr>').join('');
-    $('tFoot').innerHTML = '<tr><td>Total</td><td class="n">' + T.ventas + '</td><td class="n">' + num(T.m2) + '</td><td class="n">' + pesos(T.ticket) + '</td><td class="n">100 %</td><td class="n">' + pesos(T.importe) + '</td></tr>';
+    $('tHead').innerHTML = '<tr><th>' + TITULO[d.agrupar] + '</th><th class="n" title="Cantidad de ventas. Las notas de crédito no cuentan como venta.">Ventas</th><th class="n" title="Cantidad vendida en la unidad de cada producto (m2, unidades, cajas…), neta de notas de crédito. Si el grupo mezcla unidades, la suma es orientativa.">Cantidad</th><th class="n" title="Metros cuadrados vendidos (solo productos que se venden por m2), netos de notas de crédito.">m2</th><th class="n" title="Importe dividido cantidad de ventas.">Venta promedio</th><th class="n" title="Parte del total vendido en el período.">% del total</th><th class="n" title="Total con IVA y descuentos, en pesos, neto de notas de crédito.">Importe</th></tr>';
+    $('tBody').innerHTML = d.filas.map((f, i) => '<tr class="clic" data-i="' + i + '" title="' + (d.agrupar === 'rubro' ? 'Ver el detalle de ' : 'Ver los comprobantes de ') + escapeHtml(f.nombre) + '"><td>' + escapeHtml(f.nombre) + '</td><td class="n">' + f.ventas + '</td><td class="n">' + celdaCant(f) + '</td><td class="n">' + (f.m2 ? num(f.m2) : '') + '</td><td class="n">' + pesos(f.ticket) + '</td><td class="n">' + num(f.participacion) + ' %</td><td class="n"><div class="barra-imp"><div class="pista"><div style="width:' + Math.max(0, f.importe) / max * 100 + '%"></div></div>' + pesos(f.importe) + '</div></td></tr>').join('');
+    $('tFoot').innerHTML = '<tr><td>Total</td><td class="n">' + T.ventas + '</td><td></td><td class="n">' + num(T.m2) + '</td><td class="n">' + pesos(T.ticket) + '</td><td class="n">100 %</td><td class="n">' + pesos(T.importe) + '</td></tr>';
     $('tBody').onclick = e => {
       const tr = e.target.closest('tr.clic'); if (!tr) return;
       const f = d.filas[+tr.dataset.i];
@@ -291,7 +293,7 @@ async function cargarDetalle(){
   } else {
     const max = Math.max(1, ...d.filas.map(f => Math.abs(f.importe)));
     $('mdHead').innerHTML = '<tr><th>Producto</th><th class="n" title="Cantidad vendida, neta de notas de crédito.">Cantidad</th><th class="n" title="Cantidad de ventas en las que aparece.">Ventas</th><th class="n" title="Parte del total del rubro.">% del rubro</th><th class="n">Importe</th></tr>';
-    $('mdBody').innerHTML = d.filas.map(f => '<tr><td>' + escapeHtml(f.nombre) + '</td><td class="n">' + num(f.cantidad) + (f.unidad ? ' <span class="muted">' + escapeHtml(f.unidad) + '</span>' : '') + '</td><td class="n">' + f.ventas + '</td><td class="n">' + num(f.participacion) + ' %</td><td class="n"><div class="barra-imp"><div class="pista"><div style="width:' + Math.max(0, f.importe) / max * 100 + '%"></div></div>' + pesos(f.importe) + '</div></td></tr>').join('');
+    $('mdBody').innerHTML = d.filas.map(f => '<tr><td>' + escapeHtml(f.nombre) + '</td><td class="n">' + celdaCant(f) + '</td><td class="n">' + f.ventas + '</td><td class="n">' + num(f.participacion) + ' %</td><td class="n"><div class="barra-imp"><div class="pista"><div style="width:' + Math.max(0, f.importe) / max * 100 + '%"></div></div>' + pesos(f.importe) + '</div></td></tr>').join('');
     $('mdFoot').innerHTML = '<tr><td>Total · ' + d.filas.length + ' producto' + (d.filas.length === 1 ? '' : 's') + '</td><td></td><td class="n">' + T.ventas + '</td><td class="n">100 %</td><td class="n">' + pesos(T.importe) + '</td></tr>';
   }
 }

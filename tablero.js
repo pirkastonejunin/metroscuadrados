@@ -169,11 +169,13 @@ async function rubrosConfigurados(db, req) {
 // o migrados) y los rubros escritos distinto ("Pisos" / "PISOS " / "Pisos vinílicos") quedaban en 0. Ahora: 1) producto por productoId,
 // 2) si no hay, producto de la misma sucursal con el mismo SKU, 3) se compara sin mayúsculas, tildes ni espacios de más, y un producto
 // cuenta para el rubro elegido si coincide su rubro O su subrubro.
+// 17/12/2026: el catálogo es compartido entre sucursales, así que el SKU se busca en todo el catálogo (antes solo en la misma sucursal
+// de la venta, y las ventas de Pirka/Factory sin vínculo quedaban afuera).
 function etapasRubroItem() {
   return [
     { $lookup: { from: 'productos_catalogo', localField: 'items.productoId', foreignField: '_id', as: 'prod' } },
     { $lookup: { from: 'productos_catalogo', let: { s: { $ifNull: ['$items.sku', ''] }, o: '$orgId' },
-      pipeline: [{ $match: { $expr: { $and: [{ $gt: [{ $strLenCP: '$$s' }, 0] }, { $eq: ['$sku', '$$s'] }, { $eq: ['$orgId', '$$o'] }] } } }, { $project: { rubro: 1, subrubro: 1 } }, { $limit: 1 }], as: 'prodSku' } },
+      pipeline: [{ $match: { $expr: { $and: [{ $gt: [{ $strLenCP: '$$s' }, 0] }, { $eq: ['$sku', '$$s'] }] } } }, { $project: { rubro: 1, subrubro: 1 } }, { $limit: 1 }], as: 'prodSku' } },
     { $addFields: { pr: { $ifNull: [{ $arrayElemAt: ['$prod', 0] }, { $arrayElemAt: ['$prodSku', 0] }] } } },
     { $addFields: { rubro: { $ifNull: ['$pr.rubro', ''] }, subrubro: { $ifNull: ['$pr.subrubro', ''] } } }
   ];

@@ -103,13 +103,14 @@ router.get('/ventas/opciones', authInforme('informe_ventas'), async (req, res) =
         db.collection('ventas').distinct('vendedor', Object.assign({ vendedor: { $nin: [null, ''] } }, org)),
         db.collection('ventas').aggregate([{ $match: Object.assign({ clienteId: { $ne: null } }, org) }, { $group: { _id: '$clienteId', nombre: { $last: '$clienteNombre' } } }, { $sort: { nombre: 1 } }]).toArray(),
         db.collection('productos_catalogo').find(Object.assign({ activo: { $ne: false } }, org)).project({ nombre: 1, sku: 1 }).sort({ nombre: 1 }).toArray(),
-        db.collection('productos_catalogo').distinct('rubro', Object.assign({ rubro: { $nin: [null, ''] } }, org))
+        // Rubros Y subrubros del catálogo (17/12/2026): "Pisos flotantes" puede estar cargado como subrubro. Catálogo compartido: sin filtro de sucursal.
+        Promise.all(['rubro', 'subrubro'].map(c => db.collection('productos_catalogo').distinct(c, { [c]: { $nin: [null, ''] } }))).then(([a, b]) => a.concat(b))
       ]);
       return {
         vendedores: [...agruparVendedores(vendedores).values()].map(v => mejorNombreVendedor(v)).sort((a, b) => a.localeCompare(b, 'es')),
         clientes: clientes.map(c => ({ _id: String(c._id), nombre: c.nombre || '(sin nombre)' })),
         productos: productos.map(p => ({ _id: String(p._id), nombre: p.nombre || '', sku: p.sku || '' })),
-        rubros: rubros.sort((a, b) => a.localeCompare(b, 'es'))
+        rubros: [...new Map(rubros.map(r => [claveRubroInf(r), String(r).trim()]).reverse()).values()].sort((a, b) => a.localeCompare(b, 'es'))
       };
     });
     res.json(out);
@@ -120,7 +121,10 @@ router.get('/ventas/opciones', authInforme('informe_ventas'), async (req, res) =
 // Informe de ventas
 // ---------------------------------------------------------------------------
 const AGRUPACIONES = ['cliente', 'vendedor', 'producto', 'rubro', 'comprobante'];
+// Rubros comparados sin mayúsculas, tildes ni espacios de más ("Pisos" = "PISOS " = "pisos").
+function claveRubroInf(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
 
+const LIMITE_VENTAS = 60000;
 async function armarInformeVentas(req) {
   const hoy = fechaAR(new Date());
   const desdeS = req.query.desde || hoy.slice(0, 8) + '01';
@@ -145,12 +149,19 @@ async function armarInformeVentas(req) {
     const porVend = agruparVendedores(await db.collection('ventas').distinct('vendedor', Object.assign({ vendedor: { $nin: [null, ''] } }, filtroOrg(req))));
     if (vendedor) match.vendedor = { $in: (porVend.get(claveVendedor(vendedor)) || [vendedor]).concat([vendedor]) };
     if (productoId) match['items.productoId'] = productoId;
-    const ventas = await db.collection('ventas').find(match).sort({ fecha: 1, numero: 1 }).limit(20000).toArray();
+    const ventas = await db.collection('ventas').find(match).sort({ fecha: 1, numero: 1 }).limit(LIMITE_VENTAS).toArray();
 
+    // 17/12/2026 (pedido de Mato: "me subestima lo vendido por rubro, incluyendo lo migrado de Dux"): los ítems sin productoId (migrados de
+    // Dux, cargados a mano o de Tiendanube) caían en "Sin rubro". Se vinculan en memoria por SKU o nombre, igual que el Estado de resultados.
+    await vincularItemsLibres(db, ventas);
     const ids = new Set();
     ventas.forEach(v => (v.items || []).forEach(it => { if (it.productoId) ids.add(String(it.productoId)); }));
-    const prods = ids.size ? await db.collection('productos_catalogo').find({ _id: { $in: [...ids].map(toObjectId) } }).project({ rubro: 1, unidad: 1, nombre: 1 }).toArray() : [];
+    const prods = ids.size ? await db.collection('productos_catalogo').find({ _id: { $in: [...ids].map(toObjectId) } }).project({ rubro: 1, subrubro: 1, unidad: 1, nombre: 1 }).toArray() : [];
     const pm = new Map(prods.map(p => [String(p._id), p]));
+    // Nombre visible de cada rubro: la forma más usada en el catálogo para esa clave.
+    const nombreRubro = new Map();
+    prods.forEach(p => { const k = claveRubroInf(p.rubro); if (k && !nombreRubro.has(k)) nombreRubro.set(k, String(p.rubro).trim()); });
+    const kFiltro = claveRubroInf(rubro);
 
     // Una "línea" = parte del total del comprobante que corresponde a un ítem.
     const lineas = [];
@@ -160,9 +171,11 @@ async function armarInformeVentas(req) {
       const sub = items.reduce((a, it) => a + Number(it.subtotal || 0), 0);
       items.forEach(it => {
         const p = it.productoId ? pm.get(String(it.productoId)) : null;
-        const rub = (p && p.rubro) || it.rubro || 'Sin rubro';
+        const rubCrudo = (p && p.rubro) || it.rubro || '';
+        const rub = rubCrudo ? (nombreRubro.get(claveRubroInf(rubCrudo)) || String(rubCrudo).trim()) : 'Sin rubro';
         if (productoId && String(it.productoId) !== String(productoId)) return;
-        if (rubro && rub !== rubro) return;
+        // El filtro de rubro acepta el rubro O el subrubro del producto (p. ej. "Pisos flotantes" como subrubro de "Pisos").
+        if (rubro && kFiltro !== claveRubroInf(rub) && kFiltro !== claveRubroInf((p && p.subrubro) || it.subrubro)) return;
         const parte = sub > 0 ? Number(it.subtotal || 0) / sub : (items.length ? 1 / items.length : 0);
         lineas.push({
           v, producto: it.nombre || (p && p.nombre) || 'Sin nombre', rubro: rub,
@@ -206,7 +219,7 @@ async function armarInformeVentas(req) {
     return {
       desde: desdeS, hasta: hastaS, agrupar, filas,
       totales: { ventas: cant, notasCredito: cantNC, m2: r2(lineas.reduce((a, l) => a + l.m2, 0)), importe: totalImporte, ticket: cant ? r2(totalImporte / cant) : 0 },
-      truncado: ventas.length >= 20000
+      truncado: ventas.length >= LIMITE_VENTAS
     };
   });
 }
@@ -221,7 +234,7 @@ router.get('/ventas', authInforme('informe_ventas'), async (req, res) => {
       { clave: 'fecha', titulo: 'Fecha' }, { clave: 'comprobante', titulo: 'Comprobante' }, { clave: 'cliente', titulo: 'Cliente' },
       { clave: 'vendedor', titulo: 'Vendedor' }, { clave: 'estado', titulo: 'Estado' }, { clave: 'm2', titulo: 'm2', tipo: 'numero' }, { clave: 'importe', titulo: 'Importe ($)', tipo: 'numero' }
     ] : [
-      { clave: 'nombre', titulo }, { clave: 'ventas', titulo: 'Ventas', tipo: 'numero' }, { clave: 'm2', titulo: 'm2', tipo: 'numero' },
+      { clave: 'nombre', titulo }, { clave: 'ventas', titulo: 'Ventas', tipo: 'numero' }, { clave: 'cantidad', titulo: 'Cantidad', tipo: 'numero' }, { clave: 'unidad', titulo: 'Unidad' }, { clave: 'm2', titulo: 'm2', tipo: 'numero' },
       { clave: 'importe', titulo: 'Importe ($)', tipo: 'numero' }, { clave: 'ticket', titulo: 'Ticket promedio ($)', tipo: 'numero' }, { clave: 'participacion', titulo: '% del total', tipo: 'numero' }
     ];
     const filas = d.filas.slice();
