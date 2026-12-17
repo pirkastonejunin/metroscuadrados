@@ -721,7 +721,9 @@ function calcularItemsPiedra({ obra, productos, tarifas: t }) {
       if (!manoObra) totalProductos += it.subtotal;
     }
 
-    if (manoObra) totalManoObra += round2(m2CotizableManoObra * t.piedra_m2_completo);
+    // Precio por m² total cargado a mano en la cotización; si no, el de la configuración.
+    const precioM2Piedra = Number(obra.precioM2) > 0 ? Number(obra.precioM2) : (Number(t.piedra_m2_completo) || 0);
+    if (manoObra) totalManoObra += round2(m2CotizableManoObra * precioM2Piedra);
   }
 
   return { items, faltantes, totalProductos, totalManoObra };

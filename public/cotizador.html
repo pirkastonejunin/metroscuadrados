@@ -970,7 +970,8 @@ $('#btnContinuarDatos').addEventListener('click', () => {
       : 'Cargá cada pared/superficie por separado (largo x alto) — se van a sumar todas para calcular los m² totales de piedra.';
     $('#labelDesperdicioSuperficies').textContent = esPlacas ? '% desperdicio de placas' : '% desperdicio de piedra';
     const gen = !!tipoObraElegido.generico;
-    $('#campoPrecioM2Generico').classList.toggle('hidden', !gen);
+    // Piedra también deja cargar a mano el precio por m² total (llave en mano), igual que Placas genérico.
+    $('#campoPrecioM2Generico').classList.toggle('hidden', !(gen || !esPlacas));
     $('#precioM2Generico').value = '';
     document.getElementById('manoObra').closest('label').classList.toggle('hidden', gen);
     $('#lblAplicarMinimo').classList.remove('hidden');
@@ -1115,6 +1116,11 @@ function leerObra(){
     // una obra de piedra de una de placas aunque compartan la misma forma
     // (superficies sueltas largo x alto).
     if (categoria === 'placas' && tipoObraElegido.generico) obra.precioM2 = parseFloat($('#precioM2Generico').value) || 0;
+    if (categoria === 'piedra'){
+      // Precio por m² total cargado a mano: es el valor llave en mano, así que implica mano de obra.
+      obra.precioM2 = parseFloat($('#precioM2Generico').value) || 0;
+      if (obra.precioM2 > 0){ obra.manoObra = true; $('#manoObra').checked = true; }
+    }
     if (categoria === 'placas') obra.desperdicioPctPlacas = desperdicio;
     else obra.desperdicioPctPiedra = desperdicio;
     return obra;
