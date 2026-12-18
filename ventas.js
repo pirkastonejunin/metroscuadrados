@@ -357,6 +357,59 @@ router.get('/depositos', authAdmin, async (req, res) => {
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
+// Stock actual de UN producto, por depósito (18/12/2026, pedido de Matias: "al elegir el producto que me informe el stock actual").
+// Lo usa la pantalla de Nueva venta apenas se elige el producto. Físico = stock_actual; comprometido = calculado en vivo de las
+// ventas pendientes de TODAS las sucursales (mismo criterio que Stock: el depósito es compartido y las ventas sin depósito
+// cuentan contra el Junín de su sucursal); disponible = físico − comprometido.
+router.get('/stock-producto/:productoId', authAdmin, async (req, res) => {
+  try {
+    const productoId = toObjectId(req.params.productoId);
+    if (!productoId) throw err(400, 'productoId inválido');
+    const resultado = await conReintento(async () => {
+      const db = await getDb();
+      const fo = Object.assign({}, filtroOrg(req));
+      if (!fo.orgId) { const c = require('./compartido').estado; if (c.activo && c.matriz) fo.orgId = c.matriz; }
+      const [producto, depositos, filas, ventas] = await Promise.all([
+        db.collection('productos_catalogo').findOne({ _id: productoId }, { projection: { unidad: 1, stockeable: 1, aceptaStockNegativo: 1 } }),
+        db.collection('depositos').find(Object.assign({ activo: { $ne: false } }, fo)).project({ nombre: 1, orgId: 1 }).toArray(),
+        db.collection('stock_actual').find(Object.assign({ productoId }, fo)).project({ depositoId: 1, cantidad: 1 }).toArray(),
+        db.collection('ventas').find({
+          estado: { $in: ['pendiente', 'parcialmente_entregada'] }, canceladaPorNota: { $ne: true },
+          tipoComprobante: { $nin: ['nota_credito', 'nota_debito'] }, 'items.productoId': productoId
+        }).project({ items: 1, depositoId: 1, orgId: 1 }).toArray()
+      ]);
+      const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+      const porDep = new Map(depositos.map(d => [String(d._id), { depositoId: d._id, nombre: d.nombre, cantidad: 0, comprometido: 0 }]));
+      const sinDep = { depositoId: null, nombre: 'Sin depósito', cantidad: 0, comprometido: 0 };
+      const fila = id => (id && porDep.get(String(id))) || sinDep;
+      for (const f of filas) fila(f.depositoId).cantidad += Number(f.cantidad) || 0;
+      const juninPorOrg = new Map();
+      for (const v of ventas) {
+        let dep = v.depositoId || null;
+        if (!dep) {
+          const k = String(v.orgId);
+          if (!juninPorOrg.has(k)) juninPorOrg.set(k, v.orgId ? await depositoJuninDe(db, v.orgId) : null);
+          dep = juninPorOrg.get(k);
+        }
+        for (const it of (v.items || [])) if (String(it.productoId) === String(productoId)) fila(dep).comprometido += cantidadPendiente(it);
+      }
+      const lista = [...porDep.values()];
+      if (sinDep.cantidad || sinDep.comprometido) lista.push(sinDep);
+      const total = { cantidad: 0, comprometido: 0 };
+      const salida = lista.map(d => {
+        total.cantidad += d.cantidad; total.comprometido += d.comprometido;
+        return { depositoId: d.depositoId, nombre: d.nombre, cantidad: r2(d.cantidad), comprometido: r2(d.comprometido), disponible: r2(d.cantidad - d.comprometido) };
+      });
+      return {
+        unidad: producto ? producto.unidad || '' : '', stockeable: !producto || producto.stockeable !== false,
+        aceptaStockNegativo: !!(producto && producto.aceptaStockNegativo), depositos: salida,
+        total: { cantidad: r2(total.cantidad), comprometido: r2(total.comprometido), disponible: r2(total.cantidad - total.comprometido) }
+      };
+    });
+    res.json(resultado);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
 // -----------------------------------------------------------------------
 // Helpers de stock — mismo mecanismo que stock.js (movimiento + $inc sobre
 // stock_actual). No se importa stock.js directamente: cada router maneja
