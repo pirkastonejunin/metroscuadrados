@@ -982,7 +982,7 @@ async function armarColocadores(db, req, periodo) {
   const org = filtroOrg(req);
   const todasTareas = await tareasTerminadasDelPeriodo(db, req, periodo);
   // Un colocador con sucursal asignada se liquida en esa sucursal (con todas sus tareas, sean de la obra que sean); sin asignar, en la sucursal de la obra.
-  const colsInfo = await db.collection('obras_colocadores').find({}).project({ nombre: 1, orgId: 1, sucursalSueldoId: 1 }).toArray();
+  const colsInfo = await db.collection('obras_colocadores').find({}).project({ nombre: 1, orgId: 1, sucursalSueldoId: 1, activo: 1 }).toArray();
   const infoCol = new Map(colsInfo.map(c => [String(c._id), c]));
   const orgSel = req.orgId ? String(req.orgId) : null;
   const tareas = todasTareas.filter(t => {
@@ -996,7 +996,10 @@ async function armarColocadores(db, req, periodo) {
   // tarea -> liquidación que la incluye (puede ser de otro mes si la fecha de fin se movió)
   const liqDe = new Map();
   if (ids.length) (await db.collection('sueldos_colocadores').find({ 'tareas.tareaId': { $in: ids } }).project({ 'tareas.tareaId': 1 }).toArray()).forEach(l => (l.tareas || []).forEach(t => liqDe.set(String(t.tareaId), String(l._id))));
-  const colIds = [...new Set([...tareas.map(t => String(t.colocadorId)), ...liqs.map(l => String(l.colocadorId))])];
+  // También se listan los colocadores activos sin obras terminadas en el mes (en $ 0), para que se vean todos y se les
+  // pueda cargar un trabajo especial. Con una sucursal elegida, solo los que se liquidan en ella (sucursalSueldoId o, si no, la suya).
+  const activos = colsInfo.filter(c => c.activo !== false && (!orgSel || String(c.sucursalSueldoId || c.orgId || '') === orgSel)).map(c => String(c._id));
+  const colIds = [...new Set([...tareas.map(t => String(t.colocadorId)), ...liqs.map(l => String(l.colocadorId)), ...activos])];
   const cols = colIds.length ? await db.collection('obras_colocadores').find({ _id: { $in: colIds.map(toObjectId) } }).project({ nombre: 1 }).toArray() : [];
   const nombre = Object.fromEntries(cols.map(c => [String(c._id), c.nombre]));
   return colIds.map(cid => {
