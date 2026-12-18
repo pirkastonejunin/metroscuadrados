@@ -333,7 +333,19 @@ router.get('/', authUsuario, resolverOrg, async (req, res) => {
       // Pedidos a proveedor: cada carga (un lote: mismo usuario, cliente y proveedor) es UN aviso mientras tenga productos "por pedir".
       // Desaparece solo cuando se marcan como pedidos (o se cancelan); no hace falta ningún estado aparte.
       if (activa('pedidosProveedor')) {
-        const pend = await db.collection('pedidos_proveedor').find(Object.assign({ estado: 'pendiente' }, filtroOrg(req))).sort({ createdAt: 1 }).limit(500).toArray();
+        let pend = await db.collection('pedidos_proveedor').find(Object.assign({ estado: 'pendiente' }, filtroOrg(req))).sort({ createdAt: 1 }).limit(500).toArray();
+        // Re-verificación (18/12/2026, pedido de Mato: "muchas se solucionaron y aun me notifica"): si el producto ya se pidió por otro camino
+        // (una orden de compra o una compra al mismo proveedor, cargada después del pedido), el aviso no sale aunque nadie lo haya marcado.
+        const conProd = pend.filter(p => p.productoId && p.proveedorId);
+        if (conProd.length) {
+          const desde = new Date(Math.min(...conProd.map(p => new Date(p.createdAt).getTime())));
+          const provs = new Map(conProd.map(p => [String(p.proveedorId), p.proveedorId]));
+          const filtro = Object.assign({ proveedorId: { $in: Array.from(provs.values()) }, estado: { $ne: 'anulada' }, createdAt: { $gte: desde } }, filtroOrg(req));
+          const proj = { projection: { proveedorId: 1, createdAt: 1, 'items.productoId': 1 } };
+          const docs = (await db.collection('ordenes_compra').find(filtro, proj).toArray()).concat(await db.collection('compras').find(filtro, proj).toArray());
+          const yaPedido = p => docs.some(d => String(d.proveedorId) === String(p.proveedorId) && new Date(d.createdAt) >= new Date(p.createdAt) && (d.items || []).some(i => i.productoId && String(i.productoId) === String(p.productoId)));
+          pend = pend.filter(p => !(p.productoId && p.proveedorId && yaPedido(p)));
+        }
         const grupos = new Map();
         for (const p of pend) {
           const k = [p.proveedorId || p.proveedorNombre, p.creadoPorId, p.clienteId || p.clienteNombre || '', new Date(p.createdAt).getTime()].map(String).join('|');
@@ -357,6 +369,11 @@ router.get('/', authUsuario, resolverOrg, async (req, res) => {
           .find(Object.assign({ estado: { $ne: 'anulada' }, estadoRecepcion: { $in: ['pendiente', 'parcial', null] }, createdAt: { $lt: limite } }, filtroOrg(req)))
           .sort({ createdAt: 1 }).limit(50).toArray();
         for (const o of ordenes) {
+          // Re-verificación (18/12/2026): una orden ya convertida en compra (llegó la factura) deja de avisar aunque nunca se haya usado
+          // "Recibir" sobre la orden; y un ítem cuenta como resuelto si se recibió o se convirtió completo.
+          if (o.estado === 'convertida') continue;
+          const faltan = (o.items || []).filter(it => Math.max(it.cantidadRecibida || 0, it.cantidadConvertida || 0) < (it.cantidad || 0) - 0.0001);
+          if (!faltan.length) continue;
           items.push({
             tipo: 'orden_compra', id: String(o._id),
             titulo: `Orden de compra #${o.numero}${o.proveedorNombre ? ' — ' + o.proveedorNombre : ''}`,
