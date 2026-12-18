@@ -1000,6 +1000,18 @@ async function armarColocadores(db, req, periodo) {
   // pueda cargar un trabajo especial. Con una sucursal elegida, solo los que se liquidan en ella (sucursalSueldoId o, si no, la suya).
   const activos = colsInfo.filter(c => c.activo !== false && (!orgSel || String(c.sucursalSueldoId || c.orgId || '') === orgSel)).map(c => String(c._id));
   const colIds = [...new Set([...tareas.map(t => String(t.colocadorId)), ...liqs.map(l => String(l.colocadorId)), ...activos])];
+  // Obras asignadas que todavía no terminaron (no suman a pagar: solo para ver qué tiene cada colocador en curso).
+  const asignadas = colIds.length ? await db.collection('obras').aggregate([
+    { $match: { estado: { $nin: ['cancelada', 'terminada'] }, 'tareas.colocadorId': { $in: colIds.map(toObjectId) } } }, { $unwind: '$tareas' },
+    { $match: { 'tareas.colocadorId': { $in: colIds.map(toObjectId) }, 'tareas.estado': { $ne: 'terminada' } } },
+    { $project: { numero: 1, cliente: '$cliente.nombre', t: '$tareas' } }
+  ]).toArray() : [];
+  const enCursoDe = new Map();
+  asignadas.forEach(f => {
+    const k = String(f.t.colocadorId), m2 = Number(f.t.m2Presupuestados || 0), costo = Number(f.t.costoPorM2Aplicado || 0);
+    if (!enCursoDe.has(k)) enCursoDe.set(k, []);
+    enCursoDe.get(k).push({ obraId: String(f._id), obra: ('#' + (f.numero || '') + ' ' + (f.cliente || '')).trim(), tipoTrabajo: f.t.tipoTrabajo || '', m2, costoPorM2: costo, monto: f.t.sinCostoM2 ? null : r2(m2 * costo), estado: f.t.estado || 'asignada', fechaInicio: f.t.fechaInicio || null, fechaFinEstimada: f.t.fechaFinEstimada || null });
+  });
   const cols = colIds.length ? await db.collection('obras_colocadores').find({ _id: { $in: colIds.map(toObjectId) } }).project({ nombre: 1 }).toArray() : [];
   const nombre = Object.fromEntries(cols.map(c => [String(c._id), c.nombre]));
   return colIds.map(cid => {
@@ -1011,7 +1023,7 @@ async function armarColocadores(db, req, periodo) {
       nombre: nombre[cid] || (liqs.find(x => String(x.colocadorId) === cid) || {}).colocadorNombre || '(desconocido)',
       m2: r2(mias.reduce((s, t) => s + t.m2, 0)), devengado: r2(mias.reduce((s, t) => s + t.monto, 0)), pendienteLiquidar: r2(mias.filter(t => !t.liquidada).reduce((s, t) => s + t.monto, 0)),
       liquidado: r2(ls.reduce((s, l) => s + l.total, 0)), pagado: r2(ls.reduce((s, l) => s + l.totalPagado, 0)), saldo: r2(ls.reduce((s, l) => s + l.saldo, 0)),
-      cerrado: ls.some(l => l.tipo === 'final'), tareas: mias, liquidaciones: ls
+      cerrado: ls.some(l => l.tipo === 'final'), tareas: mias, liquidaciones: ls, enCurso: enCursoDe.get(cid) || []
     };
   }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 }

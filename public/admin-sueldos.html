@@ -470,7 +470,8 @@ async function cargarCol(){
     const resumen = '<div style="display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:6px;font-size:13px" class="muted">' +
       '<span>Obras por m²: <b>' + m2f(f.m2) + ' m²</b> · ' + pesos(f.devengado) + '</span>' +
       '<span>Trabajos especiales: <b>' + esps.length + '</b> · ' + pesos(eMonto) + '</span>' +
-      '<span>Pagado: <b>' + pesos(f.pagado + sumE(esps, x => x.totalPagado || 0)) + '</b></span></div>';
+      '<span>Pagado: <b>' + pesos(f.pagado + sumE(esps, x => x.totalPagado || 0)) + '</b></span>' +
+      ((f.enCurso || []).length ? '<span>Obras asignadas en curso: <b>' + f.enCurso.length + '</b></span>' : '') + '</div>';
     let det = '';
     if (ab) {
       // 1) Obras por m²
@@ -488,7 +489,11 @@ async function cargarCol(){
       pagos.sort((a, b) => new Date(a.f) - new Date(b.f));
       const lp = pagos.length ? '<div style="margin-top:6px;font-size:13px">' + pagos.map(p => '<div style="padding:3px 0;border-top:1px solid var(--border)"' + (p.an ? ' class="muted"' : '') + '>' + (p.an ? '<s>' : '') + fmtF(p.f) + ' · ' + escapeHtml(p.c) + ' · <b>' + pesos(p.m) + '</b>' + (p.an ? '</s> <span class="chip mal">anulado</span>' : ' <a href="#" style="color:#b91c1c" onclick="' + p.accion + ';return false">anular</a>') + '</div>').join('') + '</div>' : '';
       const sec3 = (liqs || lp) ? '<h4 style="margin:12px 0 6px;font-size:13px">Liquidaciones y pagos</h4>' + liqs + lp : '';
-      det = '<div style="margin-top:8px;border-top:1px solid var(--border);padding-top:2px">' + (sec1 + sec2 + sec3 || '<div class="muted" style="padding:8px 0">Sin movimientos este mes.</div>') + '</div>';
+      // 4) Obras asignadas que todavía no terminaron (no suman a pagar hasta que la tarea se marque terminada)
+      const ec = f.enCurso || [], ESTADO_T = { pendiente: 'Pendiente', asignada: 'Asignada', en_curso: 'En curso' };
+      const sec4 = ec.length ? '<h4 style="margin:12px 0 6px;font-size:13px">Obras asignadas en curso <span class="muted" style="font-weight:400">· se pagan cuando la tarea se marca terminada</span></h4>' +
+        '<div class="tabla"><table style="width:100%"><thead><tr><th>Obra</th><th>Trabajo</th><th>Inicio</th><th>Fin estimado</th><th class="n">m²</th><th class="n">Monto estimado</th><th>Estado</th></tr></thead><tbody>' + ec.map(x => '<tr><td>' + escapeHtml(x.obra) + '</td><td>' + escapeHtml(x.tipoTrabajo) + '</td><td>' + (x.fechaInicio ? fmtF(x.fechaInicio) : '—') + '</td><td>' + (x.fechaFinEstimada ? fmtF(x.fechaFinEstimada) : '—') + '</td><td class="n">' + m2f(x.m2) + '</td><td class="n">' + (x.monto === null ? 'a medida' : pesos(x.monto)) + '</td><td><span class="chip">' + escapeHtml(ESTADO_T[x.estado] || x.estado) + '</span></td></tr>').join('') + '</tbody></table></div>' : '';
+      det = '<div style="margin-top:8px;border-top:1px solid var(--border);padding-top:2px">' + (sec1 + sec2 + sec3 + sec4 || '<div class="muted" style="padding:8px 0">Sin movimientos este mes.</div>') + '</div>';
     }
     return '<div class="panel" style="padding:12px 16px"><div class="clic" onclick="abrirCol(\'' + f.colocadorId + '\')" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><b style="font-size:15px">' + (ab ? '▾ ' : '▸ ') + escapeHtml(f.nombre) + '</b> &nbsp;' + chip + resumen + '</div>' +
       '<div onclick="event.stopPropagation()" style="display:flex;align-items:center;gap:10px"><div style="text-align:right;white-space:nowrap"><div class="muted" style="font-size:11px" title="Lo liquidado que falta pagar + lo terminado que todavía no se liquidó">Total a pagar</div><b style="font-size:18px;white-space:nowrap">' + pesos(Math.round((falta + f.pendienteLiquidar) * 100) / 100) + '</b></div>' + selSucursal('colocador', f.colocadorId, f.asignado ? f.sucursalId : '') + '</div></div>' + accion + det + '</div>';
