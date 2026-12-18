@@ -105,7 +105,7 @@ async function derivarOrg(req, res, next) {
     const id = toObjectId(req.params && req.params.id);
     if (!org && id) {
       const p = req.path;
-      const col = p.startsWith('/colocadores/especiales') ? 'sueldos_tareas_especiales' : p.startsWith('/colocadores/liquidaciones') ? 'sueldos_colocadores' : p.startsWith('/liquidaciones') ? 'sueldos_liquidaciones' : p.startsWith('/adelantos') ? 'sueldos_adelantos' : p.startsWith('/empleados') ? 'empleados' : null;
+      const col = p.startsWith('/colocadores/anticipos') ? 'sueldos_anticipos_colocador' : p.startsWith('/colocadores/especiales') ? 'sueldos_tareas_especiales' : p.startsWith('/colocadores/liquidaciones') ? 'sueldos_colocadores' : p.startsWith('/liquidaciones') ? 'sueldos_liquidaciones' : p.startsWith('/adelantos') ? 'sueldos_adelantos' : p.startsWith('/empleados') ? 'empleados' : null;
       if (col) { const d = await db.collection(col).findOne({ _id: id }, { projection: { orgId: 1 } }); org = d && d.orgId; }
     }
     // Se opera siempre en la sucursal propia del empleado / liquidación / colocador (aunque se esté mirando otra), si el usuario tiene acceso a ella.
@@ -768,6 +768,7 @@ async function anularPagoLiquidacion(req, res, coleccion, origen, motivoDe, tota
       if (!marca.modifiedCount) throw err(409, 'Ese pago ya se estaba anulando.');
       // Todo en una transacción: si la reversa de caja falla, la marca de anulado también se deshace.
       await tesoreria.revertirEgresoPago(db, req, { movimientoId: p.movimientoId || null, cuentaTipo: p.cuentaTipo, cuentaId: p.cuentaId, monto: p.monto, origen, motivo: motivoDe(l), fecha: p.fecha, motivoAnulacion: motivo });
+      if (p.anticipoId) await db.collection('sueldos_anticipos_colocador').updateOne({ _id: p.anticipoId }, { $set: { anulado: true, anuladoEn: new Date(), anuladoMotivo: motivo } });
       const pagos = (l.pagos || []).map((x, i) => i === idx ? Object.assign({}, x, { anulado: true }) : x);
       const totalPagado = r2(pagos.filter(x => !x.anulado).reduce((s, x) => s + x.monto, 0));
       const estado = estadoPago({ neto: totalDe(l), totalPagado });
@@ -1006,24 +1007,29 @@ async function armarColocadores(db, req, periodo) {
     { $match: { 'tareas.colocadorId': { $in: colIds.map(toObjectId) }, 'tareas.estado': { $ne: 'terminada' } } },
     { $project: { numero: 1, cliente: '$cliente.nombre', t: '$tareas' } }
   ]).toArray() : [];
+  // Pagos a cuenta (anticipos) hechos sobre obras todavía sin liquidar: se descuentan solos al liquidar la tarea.
+  const antsPend = colIds.length ? await db.collection('sueldos_anticipos_colocador').find({ colocadorId: { $in: colIds.map(toObjectId) }, anulado: { $ne: true }, descontadoEn: null }).sort({ fecha: 1 }).toArray() : [];
+  const antDeTarea = new Map();
+  antsPend.forEach(a => antDeTarea.set(String(a.tareaId), r2((antDeTarea.get(String(a.tareaId)) || 0) + a.monto)));
   const enCursoDe = new Map();
   asignadas.forEach(f => {
     const k = String(f.t.colocadorId), m2 = Number(f.t.m2Presupuestados || 0), costo = Number(f.t.costoPorM2Aplicado || 0);
     if (!enCursoDe.has(k)) enCursoDe.set(k, []);
-    enCursoDe.get(k).push({ obraId: String(f._id), obra: ('#' + (f.numero || '') + ' ' + (f.cliente || '')).trim(), tipoTrabajo: f.t.tipoTrabajo || '', m2, costoPorM2: costo, monto: f.t.sinCostoM2 ? null : r2(m2 * costo), estado: f.t.estado || 'asignada', fechaInicio: f.t.fechaInicio || null, fechaFinEstimada: f.t.fechaFinEstimada || null });
+    enCursoDe.get(k).push({ obraId: String(f._id), tareaId: String(f.t._id), anticipado: antDeTarea.get(String(f.t._id)) || 0, obra: ('#' + (f.numero || '') + ' ' + (f.cliente || '')).trim(), tipoTrabajo: f.t.tipoTrabajo || '', m2, costoPorM2: costo, monto: f.t.sinCostoM2 ? null : r2(m2 * costo), estado: f.t.estado || 'asignada', fechaInicio: f.t.fechaInicio || null, fechaFinEstimada: f.t.fechaFinEstimada || null });
   });
   const cols = colIds.length ? await db.collection('obras_colocadores').find({ _id: { $in: colIds.map(toObjectId) } }).project({ nombre: 1 }).toArray() : [];
   const nombre = Object.fromEntries(cols.map(c => [String(c._id), c.nombre]));
   return colIds.map(cid => {
-    const mias = tareas.filter(t => String(t.colocadorId) === cid).map(t => Object.assign({}, t, { liquidacionId: liqDe.get(String(t.tareaId)) || null, liquidada: liqDe.has(String(t.tareaId)) })).sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
+    const mias = tareas.filter(t => String(t.colocadorId) === cid).map(t => Object.assign({}, t, { liquidacionId: liqDe.get(String(t.tareaId)) || null, liquidada: liqDe.has(String(t.tareaId)), anticipo: liqDe.has(String(t.tareaId)) ? 0 : (antDeTarea.get(String(t.tareaId)) || 0) })).sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
     const ls = liqs.filter(x => String(x.colocadorId) === cid).map(l => ({ _id: String(l._id), tipo: l.tipo || 'parcial', desde: l.desde || '', hasta: l.hasta || '', total: l.total, totalPagado: l.totalPagado || 0, saldo: r2(l.total - (l.totalPagado || 0)), estado: l.estado, pagos: l.pagos || [], cantTareas: (l.tareas || []).length }));
     return {
       colocadorId: cid, sucursalId: String(((infoCol.get(cid) || {}).sucursalSueldoId || (infoCol.get(cid) || {}).orgId || '')), asignado: !!(infoCol.get(cid) || {}).sucursalSueldoId,
       orgLiq: String(((infoCol.get(cid) || {}).sucursalSueldoId) || orgSel || ((mias.find(t => t.obraOrgId) || {}).obraOrgId) || (infoCol.get(cid) || {}).orgId || ''),
       nombre: nombre[cid] || (liqs.find(x => String(x.colocadorId) === cid) || {}).colocadorNombre || '(desconocido)',
-      m2: r2(mias.reduce((s, t) => s + t.m2, 0)), devengado: r2(mias.reduce((s, t) => s + t.monto, 0)), pendienteLiquidar: r2(mias.filter(t => !t.liquidada).reduce((s, t) => s + t.monto, 0)),
-      liquidado: r2(ls.reduce((s, l) => s + l.total, 0)), pagado: r2(ls.reduce((s, l) => s + l.totalPagado, 0)), saldo: r2(ls.reduce((s, l) => s + l.saldo, 0)),
-      cerrado: ls.some(l => l.tipo === 'final'), tareas: mias, liquidaciones: ls, enCurso: enCursoDe.get(cid) || []
+      m2: r2(mias.reduce((s, t) => s + t.m2, 0)), devengado: r2(mias.reduce((s, t) => s + t.monto, 0)), pendienteLiquidar: r2(mias.filter(t => !t.liquidada).reduce((s, t) => s + Math.max(0, t.monto - t.anticipo), 0)),
+      liquidado: r2(ls.reduce((s, l) => s + l.total, 0)), pagado: r2(ls.reduce((s, l) => s + l.totalPagado, 0) + antsPend.filter(a => String(a.colocadorId) === cid).reduce((s, a) => s + a.monto, 0)), saldo: r2(ls.reduce((s, l) => s + l.saldo, 0)),
+      cerrado: ls.some(l => l.tipo === 'final'), tareas: mias, liquidaciones: ls, enCurso: enCursoDe.get(cid) || [],
+      anticipos: antsPend.filter(a => String(a.colocadorId) === cid).map(a => ({ _id: String(a._id), obraId: String(a.obraId), tareaId: String(a.tareaId), obra: a.obra, tipoTrabajo: a.tipoTrabajo, monto: a.monto, fecha: a.fecha, nota: a.nota || '' }))
     };
   }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 }
@@ -1122,8 +1128,13 @@ router.post('/colocadores/liquidar', authSueldosLectura, async (req, res) => {
         const suma = r2(docs.reduce((s, t) => s + t.monto, 0));
         const orgLiq = toObjectId(f.orgLiq) || req.orgId;
         if (!orgLiq) throw err(400, 'Asignale una sucursal a ' + f.nombre + ' (en la lista de colocadores) para poder liquidarlo.');
-        const insLiq = await db.collection('sueldos_colocadores').insertOne({ colocadorId: toObjectId(f.colocadorId), colocadorNombre: f.nombre, periodo, tipo, desde: isoAR(nuevas[0].fecha), hasta: hastaISO, tareas: docs, total: suma, pagos: [], totalPagado: 0, estado: suma > 0 ? 'pendiente' : 'pagada', orgId: orgLiq, createdAt: new Date(), updatedAt: new Date() });
-        liquidacionIds.push({ id: String(insLiq.insertedId), colocadorId: String(f.colocadorId), total: suma });
+        // Los pagos a cuenta hechos mientras la obra estaba en curso entran como pagos ya hechos de esta liquidación (sin mover caja de nuevo).
+        const ants = await db.collection('sueldos_anticipos_colocador').find({ tareaId: { $in: docs.map(t => t.tareaId) }, anulado: { $ne: true }, descontadoEn: null }).sort({ fecha: 1 }).toArray();
+        const pagosAnt = ants.map(a => ({ monto: a.monto, fecha: a.fecha, cuentaTipo: a.cuentaTipo, cuentaId: a.cuentaId, nota: ('Pago a cuenta · ' + (a.obra || '') + (a.nota ? ' · ' + a.nota : '')).trim(), usuarioNombre: a.usuarioNombre || '', movimientoId: a.movimientoId || null, anticipoId: a._id }));
+        const pagadoAnt = r2(pagosAnt.reduce((s, p) => s + p.monto, 0));
+        const insLiq = await db.collection('sueldos_colocadores').insertOne({ colocadorId: toObjectId(f.colocadorId), colocadorNombre: f.nombre, periodo, tipo, desde: isoAR(nuevas[0].fecha), hasta: hastaISO, tareas: docs, total: suma, pagos: pagosAnt, totalPagado: pagadoAnt, estado: suma > 0 ? estadoPago({ neto: suma, totalPagado: pagadoAnt }) : 'pagada', orgId: orgLiq, createdAt: new Date(), updatedAt: new Date() });
+        if (ants.length) await db.collection('sueldos_anticipos_colocador').updateMany({ _id: { $in: ants.map(a => a._id) } }, { $set: { descontadoEn: insLiq.insertedId, updatedAt: new Date() } });
+        liquidacionIds.push({ id: String(insLiq.insertedId), colocadorId: String(f.colocadorId), total: suma, anticipos: pagadoAnt, saldo: r2(Math.max(0, suma - pagadoAnt)) });
         n++; tareasN += docs.length; total = r2(total + suma);
       }
       return { liquidados: n, tareas: tareasN, total, hasta: hastaISO, proximaFecha: tareasN ? null : proxima, diag, liquidaciones: liquidacionIds };
@@ -1154,6 +1165,55 @@ router.post('/colocadores/liquidaciones/:id/pagos', authSueldosDoc, async (req, 
   } catch (e) { responder(res, e); }
 });
 
+// ---------------------------------------------------------------------------
+// Pagos a cuenta (anticipos) de obras en curso: en obras grandes se le va pagando al colocador antes de terminar.
+// Sale de caja/banco en el momento; cuando la tarea se termina y se liquida, entra como pago ya hecho de esa liquidación.
+// sueldos_anticipos_colocador: { colocadorId, colocadorNombre, obraId, tareaId, obra, tipoTrabajo, monto, fecha, cuentaTipo, cuentaId,
+//   movimientoId, nota, usuarioNombre, orgId, descontadoEn (liquidación) | null, anulado }
+// ---------------------------------------------------------------------------
+router.post('/colocadores/anticipos', authSueldosDoc, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const colId = toObjectId(b.colocadorId), obraId = toObjectId(b.obraId), tareaId = toObjectId(b.tareaId);
+    if (!colId || !obraId || !tareaId) throw err(400, 'Datos inválidos.');
+    const m = monto(b.monto, 'El monto'); if (!(m > 0)) throw err(400, 'El monto tiene que ser mayor a 0.');
+    const fecha = fechaDe(b.fecha), nota = texto(b.nota);
+    const out = await conReintento(() => enTransaccion(async (db) => {
+      const obra = await db.collection('obras').findOne({ _id: obraId });
+      const t = obra && (obra.tareas || []).find(x => String(x._id) === String(tareaId));
+      if (!t) throw err(404, 'No se encontró esa tarea de la obra.');
+      if (String(t.colocadorId) !== String(colId)) throw err(400, 'Esa tarea no está asignada a este colocador.');
+      const yaLiq = await db.collection('sueldos_colocadores').findOne({ 'tareas.tareaId': tareaId });
+      if (yaLiq) throw err(400, 'Esa tarea ya está liquidada: pagá desde su liquidación.');
+      const c = await db.collection('obras_colocadores').findOne({ _id: colId }, { projection: { nombre: 1 } });
+      const etiqueta = ('#' + (obra.numero || '') + ' ' + ((obra.cliente && obra.cliente.nombre) || '')).trim();
+      const mov = await egresoDeCuenta(db, req, { cuentaTipo: b.cuentaTipo, cuentaId: b.cuentaId, monto: m, motivo: 'Pago a cuenta colocación ' + ((c && c.nombre) || '') + ' · ' + etiqueta, observaciones: nota, origen: 'sueldo_colocador', fecha });
+      const doc = { colocadorId: colId, colocadorNombre: (c && c.nombre) || '', obraId, tareaId, obra: etiqueta, tipoTrabajo: t.tipoTrabajo || '', monto: m, fecha, cuentaTipo: b.cuentaTipo, cuentaId: toObjectId(b.cuentaId), movimientoId: (mov && mov._id) || null, nota, usuarioNombre: (req.usuario && req.usuario.nombre) || '', orgId: req.orgId, descontadoEn: null, anulado: false, createdAt: new Date(), updatedAt: new Date() };
+      const r = await db.collection('sueldos_anticipos_colocador').insertOne(doc);
+      return Object.assign(doc, { _id: r.insertedId });
+    }));
+    res.json(out);
+  } catch (e) { responder(res, e); }
+});
+
+router.post('/colocadores/anticipos/:id/anular', authSueldosDoc, async (req, res) => {
+  try {
+    const id = toObjectId(req.params.id); if (!id) throw err(400, 'id inválido');
+    const motivo = texto((req.body || {}).motivo);
+    const out = await conReintento(() => enTransaccion(async (db) => {
+      const a = await db.collection('sueldos_anticipos_colocador').findOne({ _id: id });
+      if (!a) throw err(404, 'Pago a cuenta no encontrado.');
+      if (a.anulado) throw err(400, 'Ese pago ya está anulado.');
+      if (a.descontadoEn) throw err(400, 'Ese pago ya se descontó en una liquidación: anulalo desde ahí.');
+      const marca = await db.collection('sueldos_anticipos_colocador').updateOne({ _id: id, anulado: { $ne: true } }, { $set: { anulado: true, anuladoEn: new Date(), anuladoPor: (req.usuario && req.usuario.nombre) || '', anuladoMotivo: motivo, updatedAt: new Date() } });
+      if (!marca.modifiedCount) throw err(409, 'Ese pago ya se estaba anulando.');
+      await tesoreria.revertirEgresoPago(db, req, { movimientoId: a.movimientoId || null, cuentaTipo: a.cuentaTipo, cuentaId: a.cuentaId, monto: a.monto, origen: 'sueldo_colocador', motivo: null, fecha: a.fecha, motivoAnulacion: motivo });
+      return { ok: true };
+    }));
+    res.json(out);
+  } catch (e) { responder(res, e); }
+});
+
 // Deshacer una liquidación sin pagos: las tareas vuelven a quedar pendientes de liquidar.
 router.delete('/colocadores/liquidaciones/:id', authSueldosDoc, async (req, res) => {
   try {
@@ -1162,7 +1222,9 @@ router.delete('/colocadores/liquidaciones/:id', authSueldosDoc, async (req, res)
       const db = await getDb();
       const l = await db.collection('sueldos_colocadores').findOne(Object.assign({ _id: id }, filtroOrg(req)));
       if (!l) throw err(404, 'Liquidación no encontrada.');
-      if ((l.totalPagado || 0) > 0) throw err(400, 'Esta liquidación ya tiene pagos registrados, no se puede borrar.');
+      // Los pagos a cuenta descontados no impiden deshacerla: vuelven a quedar como pagos a cuenta de la obra.
+      if ((l.pagos || []).some(p => !p.anulado && !p.anticipoId)) throw err(400, 'Esta liquidación ya tiene pagos registrados, no se puede borrar.');
+      await db.collection('sueldos_anticipos_colocador').updateMany({ descontadoEn: id, anulado: { $ne: true } }, { $set: { descontadoEn: null, updatedAt: new Date() } });
       await db.collection('sueldos_colocadores').deleteOne({ _id: id });
     });
     res.json({ ok: true });

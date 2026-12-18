@@ -458,11 +458,11 @@ async function cargarCol(){
     const esps = ESP.filter(x => String(x.colocadorId) === f.colocadorId && espVis(x));
     const eSal = sumE(esps, x => Math.max(0, x.monto - (x.totalPagado || 0))), eMonto = sumE(esps, x => x.monto);
     const falta = Math.round((f.saldo + eSal) * 100) / 100;
-    const chip = falta > 0 ? '<span class="chip par">Debe ' + pesos(falta) + '</span>' : f.pendienteLiquidar > 0 ? '<span class="chip mal">Sin liquidar ' + pesos(f.pendienteLiquidar) + '</span>' : '<span class="chip ok">Al día</span>';
+    const chip = falta > 0 ? '<span class="chip par">Debe ' + pesos(falta) + '</span>' : (f.pendienteLiquidar > 0 || f.tareas.some(x => !x.liquidada)) ? '<span class="chip mal">Sin liquidar ' + pesos(f.pendienteLiquidar) + '</span>' : '<span class="chip ok">Al día</span>';
     const pendTareas = f.tareas.filter(x => !x.liquidada).length;
     const liqDebe = f.liquidaciones.filter(l => l.saldo > 0);
     // Barra de acción: siempre muestra el siguiente paso de este colocador, sin tener que abrir la tarjeta.
-    const accion = f.pendienteLiquidar > 0
+    const accion = pendTareas > 0
       ? '<div onclick="event.stopPropagation()" style="margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--danger-soft);border-radius:10px;padding:8px 12px"><span style="flex:1;min-width:200px;font-size:13px"><b>' + pendTareas + ' obra' + (pendTareas === 1 ? '' : 's') + ' terminada' + (pendTareas === 1 ? '' : 's') + ' sin liquidar</b> · ' + pesos(f.pendienteLiquidar) + '</span><button class="btn" onclick="formLiquidarPagarCol(\'' + f.colocadorId + '\')">Liquidar y pagar</button><button class="btn secondary" onclick="liquidarCol(\'parcial\',\'' + f.colocadorId + '\')" title="Arma la liquidación sin pagar todavía">Solo liquidar</button></div>'
       : liqDebe.length
         ? '<div onclick="event.stopPropagation()" style="margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--accent-soft);border-radius:10px;padding:8px 12px"><span style="flex:1;min-width:200px;font-size:13px"><b>Liquidado, falta pagar</b> · ' + pesos(f.saldo) + '</span><button class="btn" onclick="formPagoCol(null,' + f._i + ')">Pagar</button></div>'
@@ -471,7 +471,7 @@ async function cargarCol(){
       '<span>Obras por m²: <b>' + m2f(f.m2) + ' m²</b> · ' + pesos(f.devengado) + '</span>' +
       '<span>Trabajos especiales: <b>' + esps.length + '</b> · ' + pesos(eMonto) + '</span>' +
       '<span>Pagado: <b>' + pesos(f.pagado + sumE(esps, x => x.totalPagado || 0)) + '</b></span>' +
-      ((f.enCurso || []).length ? '<span>Obras asignadas en curso: <b>' + f.enCurso.length + '</b></span>' : '') + '</div>';
+      ((f.enCurso || []).length ? '<span>Obras asignadas en curso: <b>' + f.enCurso.length + '</b></span>' : '') + ((f.anticipos || []).length ? '<span>Pagado a cuenta: <b>' + pesos(sumE(f.anticipos, x => x.monto)) + '</b></span>' : '') + '</div>';
     let det = '';
     if (ab) {
       // 1) Obras por m²
@@ -492,8 +492,10 @@ async function cargarCol(){
       // 4) Obras asignadas que todavía no terminaron (no suman a pagar hasta que la tarea se marque terminada)
       const ec = f.enCurso || [], ESTADO_T = { pendiente: 'Pendiente', asignada: 'Asignada', en_curso: 'En curso' };
       const sec4 = ec.length ? '<h4 style="margin:12px 0 6px;font-size:13px">Obras asignadas en curso <span class="muted" style="font-weight:400">· se pagan cuando la tarea se marca terminada</span></h4>' +
-        '<div class="tabla"><table style="width:100%"><thead><tr><th>Obra</th><th>Trabajo</th><th>Inicio</th><th>Fin estimado</th><th class="n">m²</th><th class="n">Monto estimado</th><th>Estado</th></tr></thead><tbody>' + ec.map(x => '<tr><td>' + escapeHtml(x.obra) + '</td><td>' + escapeHtml(x.tipoTrabajo) + '</td><td>' + (x.fechaInicio ? fmtF(x.fechaInicio) : '—') + '</td><td>' + (x.fechaFinEstimada ? fmtF(x.fechaFinEstimada) : '—') + '</td><td class="n">' + m2f(x.m2) + '</td><td class="n">' + (x.monto === null ? 'a medida' : pesos(x.monto)) + '</td><td><span class="chip">' + escapeHtml(ESTADO_T[x.estado] || x.estado) + '</span></td></tr>').join('') + '</tbody></table></div>' : '';
-      det = '<div style="margin-top:8px;border-top:1px solid var(--border);padding-top:2px">' + (sec1 + sec2 + sec3 + sec4 || '<div class="muted" style="padding:8px 0">Sin movimientos este mes.</div>') + '</div>';
+        '<div class="tabla"><table style="width:100%"><thead><tr><th>Obra</th><th>Trabajo</th><th>Inicio</th><th>Fin estimado</th><th class="n">m²</th><th class="n">Monto estimado</th><th class="n">Pagado a cuenta</th><th>Estado</th><th></th></tr></thead><tbody>' + ec.map(x => '<tr><td>' + escapeHtml(x.obra) + '</td><td>' + escapeHtml(x.tipoTrabajo) + '</td><td>' + (x.fechaInicio ? fmtF(x.fechaInicio) : '—') + '</td><td>' + (x.fechaFinEstimada ? fmtF(x.fechaFinEstimada) : '—') + '</td><td class="n">' + m2f(x.m2) + '</td><td class="n">' + (x.monto === null ? 'a medida' : pesos(x.monto)) + '</td><td class="n">' + (x.anticipado ? pesos(x.anticipado) : '—') + '</td><td><span class="chip">' + escapeHtml(ESTADO_T[x.estado] || x.estado) + '</span></td><td>' + (x.monto === null ? '' : '<button class="btn secondary" onclick="formAnticipoCol(\'' + f.colocadorId + '\',\'' + x.tareaId + '\')">Pago a cuenta</button>') + '</td></tr>').join('') + '</tbody></table></div>' : '';
+      const ants = f.anticipos || [];
+      const sec5 = ants.length ? '<h4 style="margin:12px 0 6px;font-size:13px">Pagos a cuenta <span class="muted" style="font-weight:400">· se descuentan solos cuando la obra se termina y se liquida</span></h4><div style="font-size:13px">' + ants.map(a => '<div style="padding:3px 0;border-top:1px solid var(--border)">' + fmtF(a.fecha) + ' · ' + escapeHtml(a.obra) + ' · ' + escapeHtml(a.tipoTrabajo) + (a.nota ? ' · ' + escapeHtml(a.nota) : '') + ' · <b>' + pesos(a.monto) + '</b> <a href="#" style="color:#b91c1c" onclick="anularAnticipoCol(\'' + a._id + '\');return false">anular</a></div>').join('') + '</div>' : '';
+      det = '<div style="margin-top:8px;border-top:1px solid var(--border);padding-top:2px">' + (sec1 + sec4 + sec5 + sec2 + sec3 || '<div class="muted" style="padding:8px 0">Sin movimientos este mes.</div>') + '</div>';
     }
     return '<div class="panel" style="padding:12px 16px"><div class="clic" onclick="abrirCol(\'' + f.colocadorId + '\')" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><b style="font-size:15px">' + (ab ? '▾ ' : '▸ ') + escapeHtml(f.nombre) + '</b> &nbsp;' + chip + resumen + '</div>' +
       '<div onclick="event.stopPropagation()" style="display:flex;align-items:center;gap:10px"><div style="text-align:right;white-space:nowrap"><div class="muted" style="font-size:11px" title="Lo liquidado que falta pagar + lo terminado que todavía no se liquidó">Total a pagar</div><b style="font-size:18px;white-space:nowrap">' + pesos(Math.round((falta + f.pendienteLiquidar) * 100) / 100) + '</b></div>' + selSucursal('colocador', f.colocadorId, f.asignado ? f.sucursalId : '') + '</div></div>' + accion + det + '</div>';
@@ -568,12 +570,13 @@ function formLiquidarPagarCol(colocadorId){
   const hasta = $('cHasta').value;
   const inc = f.tareas.filter(x => !x.liquidada && new Date(x.fecha) <= new Date(hasta + 'T23:59:59.999-03:00'));
   const fuera = f.tareas.filter(x => !x.liquidada).length - inc.length;
-  const total = Math.round(inc.reduce((a, x) => a + x.monto, 0) * 100) / 100;
+  const antTot = Math.round(inc.reduce((a, x) => a + (x.anticipo || 0), 0) * 100) / 100;
+  const total = Math.max(0, Math.round(inc.reduce((a, x) => a + x.monto - (x.anticipo || 0), 0) * 100) / 100);
   $('pCol').innerHTML = '<h3>Liquidar y pagar · ' + escapeHtml(f.nombre) + '</h3>' +
-    '<div class="tabla"><table style="width:100%"><thead><tr><th>Obra</th><th>Trabajo</th><th>Terminada</th><th class="n">m²</th><th class="n">Monto</th></tr></thead><tbody>' +
-    (inc.map(x => '<tr><td>' + escapeHtml(x.obra) + '</td><td>' + escapeHtml(x.tipoTrabajo) + '</td><td>' + fmtF(x.fecha) + '</td><td class="n">' + m2f(x.m2) + '</td><td class="n">' + pesos(x.monto) + '</td></tr>').join('') || '<tr><td colspan="5" class="muted">No hay obras terminadas sin liquidar hasta el ' + fISO(hasta) + '.</td></tr>') +
+    '<div class="tabla"><table style="width:100%"><thead><tr><th>Obra</th><th>Trabajo</th><th>Terminada</th><th class="n">m²</th><th class="n">Monto</th><th class="n">Pagado a cuenta</th></tr></thead><tbody>' +
+    (inc.map(x => '<tr><td>' + escapeHtml(x.obra) + '</td><td>' + escapeHtml(x.tipoTrabajo) + '</td><td>' + fmtF(x.fecha) + '</td><td class="n">' + m2f(x.m2) + '</td><td class="n">' + pesos(x.monto) + '</td><td class="n">' + (x.anticipo ? '− ' + pesos(x.anticipo) : '—') + '</td></tr>').join('') || '<tr><td colspan="6" class="muted">No hay obras terminadas sin liquidar hasta el ' + fISO(hasta) + '.</td></tr>') +
     '</tbody></table></div>' +
-    '<div style="margin:8px 0;font-size:15px">Total a pagar: <b>' + pesos(total) + '</b>' + (fuera > 0 ? ' <span class="muted" style="font-size:12px">(' + fuera + ' obra' + (fuera === 1 ? '' : 's') + ' más terminada' + (fuera === 1 ? '' : 's') + ' después del ' + fISO(hasta) + ', no entran: cambiá "Liquidar hasta")</span>' : '') + '</div>' +
+    '<div style="margin:8px 0;font-size:15px">Total a pagar: <b>' + pesos(total) + '</b>' + (antTot > 0 ? ' <span class="muted" style="font-size:12px">(ya descontados ' + pesos(antTot) + ' pagados a cuenta)</span>' : '') + (fuera > 0 ? ' <span class="muted" style="font-size:12px">(' + fuera + ' obra' + (fuera === 1 ? '' : 's') + ' más terminada' + (fuera === 1 ? '' : 's') + ' después del ' + fISO(hasta) + ', no entran: cambiá "Liquidar hasta")</span>' : '') + '</div>' +
     '<div class="form" data-col="' + colocadorId + '"><div><label>Monto a pagar ahora</label><input type="number" min="0" step="any" id="lpMonto" value="' + total + '"></div>' +
     '<div><label>Sale de</label><select id="lpCuenta">' + opcionesCuentas() + '</select></div><div><label>Fecha del pago</label><input type="date" id="lpFecha" value="' + hoyISO() + '"></div><div class="ancho"><label>Nota</label><input type="text" id="lpNota" placeholder="Opcional"></div></div>' +
     '<div class="acciones"><button data-iconizado="1" class="btn" id="lpBtn" onclick="confirmarLiquidarPagarCol()"' + (inc.length ? '' : ' disabled') + '>Liquidar y pagar</button><button data-iconizado="1" class="btn secondary" onclick="$(\'pCol\').classList.add(\'hidden\')">Cancelar</button><span class="muted">Si pagás menos del total, el resto queda como deuda y lo pagás después desde "Pagar".</span></div>';
@@ -588,12 +591,13 @@ async function confirmarLiquidarPagarCol(){
     const r = await api('POST', '/colocadores/liquidar', {periodo: $('cPeriodo').value, tipo: 'parcial', hasta: $('cHasta').value, colocadorId});
     const liq = (r.liquidaciones || []).find(x => x.colocadorId === colocadorId);
     if (!liq) { exito('No había obras sin liquidar hasta esa fecha.'); await cargarCol(); return; }
-    if (monto > 0) {
-      try{ await api('POST', '/colocadores/liquidaciones/' + liq.id + '/pagos', Object.assign({monto: Math.min(monto, liq.total), fecha: $('lpFecha').value, nota: $('lpNota').value}, cuentaElegida('lpCuenta'))); }
+    const saldoLiq = liq.saldo !== undefined ? liq.saldo : liq.total;
+    if (monto > 0 && saldoLiq > 0) {
+      try{ await api('POST', '/colocadores/liquidaciones/' + liq.id + '/pagos', Object.assign({monto: Math.min(monto, saldoLiq), fecha: $('lpFecha').value, nota: $('lpNota').value}, cuentaElegida('lpCuenta'))); }
       catch(e){ $('pCol').classList.add('hidden'); await cargarCol(); error(new Error('Se liquidó ' + pesos(liq.total) + ' pero el pago falló: ' + e.message + '. Pagalo con el botón "Pagar".')); return; }
     }
     $('pCol').classList.add('hidden');
-    exito('Liquidado ' + pesos(liq.total) + (monto > 0 ? ' y pagado ' + pesos(Math.min(monto, liq.total)) + '.' : '. Queda pendiente de pago.'));
+    exito('Liquidado ' + pesos(liq.total) + (liq.anticipos ? ' (' + pesos(liq.anticipos) + ' ya pagados a cuenta)' : '') + (monto > 0 && saldoLiq > 0 ? ' y pagado ' + pesos(Math.min(monto, saldoLiq)) + '.' : saldoLiq > 0 ? '. Queda pendiente de pago.' : '.'));
     await cargarCol();
   }catch(e){ error(e); btn.disabled = false; }
 }
@@ -610,6 +614,30 @@ function formPagoCol(liqId, i){
     '<div><label>Sale de</label><select id="cpCuenta">' + opcionesCuentas() + '</select></div><div><label>Fecha</label><input type="date" id="cpFecha" value="' + hoyISO() + '"></div><div class="ancho"><label>Nota</label><input type="text" id="cpNota" placeholder="Transferencia, efectivo…"></div></div>' +
     '<div class="acciones"><button data-iconizado="1" class="btn" onclick="pagarCol()">Registrar pago</button><button data-iconizado="1" class="btn secondary" onclick="$(\'pCol\').classList.add(\'hidden\')">Cancelar</button><span class="muted">El pago descuenta de la caja o banco elegido en Tesorería.</span></div>';
   $('pCol').classList.remove('hidden'); $('pCol').scrollIntoView({behavior:'smooth', block:'nearest'});
+}
+// Pago a cuenta de una obra que el colocador todavía no terminó (obras grandes): sale de caja ahora y se descuenta al liquidar.
+function formAnticipoCol(colocadorId, tareaId){
+  const f = COL.colocadores.find(c => c.colocadorId === colocadorId); if (!f) return;
+  const x = (f.enCurso || []).find(t => t.tareaId === tareaId); if (!x) return;
+  const resta = Math.max(0, Math.round(((x.monto || 0) - (x.anticipado || 0)) * 100) / 100);
+  $('pCol').innerHTML = '<h3>Pago a cuenta · ' + escapeHtml(f.nombre) + ' · ' + escapeHtml(x.obra) + ' · ' + escapeHtml(x.tipoTrabajo) + '</h3>' +
+    '<div class="muted" style="margin-bottom:8px;font-size:13px">Monto estimado de la obra ' + pesos(x.monto || 0) + (x.anticipado ? ' · ya pagado a cuenta ' + pesos(x.anticipado) : '') + ' · resta ' + pesos(resta) + '</div>' +
+    '<div class="form" data-col="' + colocadorId + '" data-obra="' + x.obraId + '" data-tarea="' + tareaId + '"><div><label>Monto</label><input type="number" min="0" step="any" id="acMonto" value=""></div>' +
+    '<div><label>Sale de</label><select id="acCuenta">' + opcionesCuentas() + '</select></div><div><label>Fecha</label><input type="date" id="acFecha" value="' + hoyISO() + '"></div><div class="ancho"><label>Nota</label><input type="text" id="acNota" placeholder="Avance, semana…"></div></div>' +
+    '<div class="acciones"><button data-iconizado="1" class="btn" id="acBtn" onclick="pagarAnticipoCol()">Registrar pago a cuenta</button><button data-iconizado="1" class="btn secondary" onclick="$(\'pCol\').classList.add(\'hidden\')">Cancelar</button><span class="muted">Cuando la obra se termine y se liquide, este pago se descuenta solo.</span></div>';
+  $('pCol').classList.remove('hidden'); $('pCol').scrollIntoView({behavior:'smooth', block:'nearest'});
+}
+async function pagarAnticipoCol(){
+  const d = document.querySelector('#pCol .form').dataset, m = n$('acMonto');
+  if (!(m > 0)) return error(new Error('Poné el monto a pagar.'));
+  $('acBtn').disabled = true;
+  try{ await api('POST', '/colocadores/anticipos', Object.assign({colocadorId: d.col, obraId: d.obra, tareaId: d.tarea, monto: m, fecha: $('acFecha').value, nota: $('acNota').value}, cuentaElegida('acCuenta'))); $('pCol').classList.add('hidden'); exito('Pago a cuenta registrado.'); await cargarCol(); }
+  catch(e){ error(e); $('acBtn').disabled = false; }
+}
+async function anularAnticipoCol(id){
+  if (!confirm('¿Anular este pago a cuenta? Se revierte la caja/banco.')) return;
+  const motivo = prompt('Motivo de la anulación (opcional):', ''); if (motivo === null) return;
+  try{ await api('POST', '/colocadores/anticipos/' + id + '/anular', {motivo}); exito('Pago a cuenta anulado.'); await cargarCol(); }catch(e){ error(e); }
 }
 function cambiarLiqPago(){ const o = $('cpLiq').selectedOptions[0]; $('cpMonto').value = o.dataset.saldo; }
 async function pagarCol(){
