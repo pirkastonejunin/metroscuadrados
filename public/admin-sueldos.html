@@ -492,7 +492,7 @@ async function cargarCol(){
       // 4) Obras asignadas que todavía no terminaron (no suman a pagar hasta que la tarea se marque terminada)
       const ec = f.enCurso || [], ESTADO_T = { pendiente: 'Pendiente', asignada: 'Asignada', en_curso: 'En curso' };
       const sec4 = ec.length ? '<h4 style="margin:12px 0 6px;font-size:13px">Obras asignadas en curso <span class="muted" style="font-weight:400">· se pagan cuando la tarea se marca terminada</span></h4>' +
-        '<div class="tabla"><table style="width:100%"><thead><tr><th>Obra</th><th>Trabajo</th><th>Inicio</th><th>Fin estimado</th><th class="n">m²</th><th class="n">Monto estimado</th><th class="n">Pagado a cuenta</th><th>Estado</th><th></th></tr></thead><tbody>' + ec.map(x => '<tr><td>' + escapeHtml(x.obra) + '</td><td>' + escapeHtml(x.tipoTrabajo) + '</td><td>' + (x.fechaInicio ? fmtF(x.fechaInicio) : '—') + '</td><td>' + (x.fechaFinEstimada ? fmtF(x.fechaFinEstimada) : '—') + '</td><td class="n">' + m2f(x.m2) + '</td><td class="n">' + (x.monto === null ? 'a medida' : pesos(x.monto)) + '</td><td class="n">' + (x.anticipado ? pesos(x.anticipado) : '—') + '</td><td><span class="chip">' + escapeHtml(ESTADO_T[x.estado] || x.estado) + '</span></td><td>' + (x.monto === null ? '' : '<button class="btn secondary" onclick="formAnticipoCol(\'' + f.colocadorId + '\',\'' + x.tareaId + '\')">Pago a cuenta</button>') + '</td></tr>').join('') + '</tbody></table></div>' : '';
+        '<div class="tabla"><table style="width:100%"><thead><tr><th>Obra</th><th>Trabajo</th><th>Inicio</th><th>Fin estimado</th><th class="n">m²</th><th class="n">Avance</th><th class="n">Monto estimado</th><th class="n">Pagado a cuenta</th><th>Estado</th><th></th></tr></thead><tbody>' + ec.map(x => '<tr><td>' + escapeHtml(x.obra) + '</td><td>' + escapeHtml(x.tipoTrabajo) + '</td><td>' + (x.fechaInicio ? fmtF(x.fechaInicio) : '—') + '</td><td>' + (x.fechaFinEstimada ? fmtF(x.fechaFinEstimada) : '—') + '</td><td class="n">' + m2f(x.m2) + '</td><td class="n" title="' + escapeHtml((x.avances || []).map(a => fmtF(a.fecha) + ': ' + m2f(a.m2) + ' m²' + (a.nota ? ' (' + a.nota + ')' : '')).join(' · ')) + '">' + (x.m2Avance !== null && x.m2Avance !== undefined ? m2f(x.m2Avance) + ' m²' + (x.m2 > 0 ? ' · ' + Math.round(x.m2Avance / x.m2 * 100) + '%' : '') + (x.fechaAvance ? '<div class="muted" style="font-size:11px">al ' + fmtF(x.fechaAvance) + '</div>' : '') : '—') + '</td><td class="n">' + (x.monto === null ? 'a medida' : pesos(x.monto)) + '</td><td class="n">' + (x.anticipado ? pesos(x.anticipado) : '—') + '</td><td><span class="chip">' + escapeHtml(ESTADO_T[x.estado] || x.estado) + '</span></td><td>' + (x.monto === null ? '' : '<button class="btn secondary" onclick="formAnticipoCol(\'' + f.colocadorId + '\',\'' + x.tareaId + '\')">Avance / pago a cuenta</button>') + '</td></tr>').join('') + '</tbody></table></div>' : '';
       const ants = f.anticipos || [];
       const sec5 = ants.length ? '<h4 style="margin:12px 0 6px;font-size:13px">Pagos a cuenta <span class="muted" style="font-weight:400">· se descuentan solos cuando la obra se termina y se liquida</span></h4><div style="font-size:13px">' + ants.map(a => '<div style="padding:3px 0;border-top:1px solid var(--border)">' + fmtF(a.fecha) + ' · ' + escapeHtml(a.obra) + ' · ' + escapeHtml(a.tipoTrabajo) + (a.nota ? ' · ' + escapeHtml(a.nota) : '') + ' · <b>' + pesos(a.monto) + '</b> <a href="#" style="color:#b91c1c" onclick="anularAnticipoCol(\'' + a._id + '\');return false">anular</a></div>').join('') + '</div>' : '';
       det = '<div style="margin-top:8px;border-top:1px solid var(--border);padding-top:2px">' + (sec1 + sec4 + sec5 + sec2 + sec3 || '<div class="muted" style="padding:8px 0">Sin movimientos este mes.</div>') + '</div>';
@@ -622,16 +622,27 @@ function formAnticipoCol(colocadorId, tareaId){
   const resta = Math.max(0, Math.round(((x.monto || 0) - (x.anticipado || 0)) * 100) / 100);
   $('pCol').innerHTML = '<h3>Pago a cuenta · ' + escapeHtml(f.nombre) + ' · ' + escapeHtml(x.obra) + ' · ' + escapeHtml(x.tipoTrabajo) + '</h3>' +
     '<div class="muted" style="margin-bottom:8px;font-size:13px">Monto estimado de la obra ' + pesos(x.monto || 0) + (x.anticipado ? ' · ya pagado a cuenta ' + pesos(x.anticipado) : '') + ' · resta ' + pesos(resta) + '</div>' +
-    '<div class="form" data-col="' + colocadorId + '" data-obra="' + x.obraId + '" data-tarea="' + tareaId + '"><div><label>Monto</label><input type="number" min="0" step="any" id="acMonto" value=""></div>' +
+    '<div class="form" data-col="' + colocadorId + '" data-obra="' + x.obraId + '" data-tarea="' + tareaId + '" data-m2="' + (x.m2 || 0) + '" data-costo="' + (x.costoPorM2 || 0) + '" data-pagado="' + (x.anticipado || 0) + '">' +
+    '<div><label>Avance: m² hechos hasta hoy (de ' + m2f(x.m2) + ')</label><input type="number" min="0" step="any" id="acM2" value="' + (x.m2Avance !== null && x.m2Avance !== undefined ? x.m2Avance : '') + '" oninput="sugerirAnticipo()"><div class="muted" id="acPct" style="font-size:12px"></div></div>' +
+    '<div><label>Monto a pagar ahora (0 = solo registrar avance)</label><input type="number" min="0" step="any" id="acMonto" value=""></div>' +
     '<div><label>Sale de</label><select id="acCuenta">' + opcionesCuentas() + '</select></div><div><label>Fecha</label><input type="date" id="acFecha" value="' + hoyISO() + '"></div><div class="ancho"><label>Nota</label><input type="text" id="acNota" placeholder="Avance, semana…"></div></div>' +
-    '<div class="acciones"><button data-iconizado="1" class="btn" id="acBtn" onclick="pagarAnticipoCol()">Registrar pago a cuenta</button><button data-iconizado="1" class="btn secondary" onclick="$(\'pCol\').classList.add(\'hidden\')">Cancelar</button><span class="muted">Cuando la obra se termine y se liquide, este pago se descuenta solo.</span></div>';
+    '<div class="acciones"><button data-iconizado="1" class="btn" id="acBtn" onclick="pagarAnticipoCol()">Guardar</button><button data-iconizado="1" class="btn secondary" onclick="$(\'pCol\').classList.add(\'hidden\')">Cancelar</button><span class="muted">Cuando la obra se termine y se liquide, este pago se descuenta solo.</span></div>';
   $('pCol').classList.remove('hidden'); $('pCol').scrollIntoView({behavior:'smooth', block:'nearest'});
+  sugerirAnticipo(true);
+}
+// Con los m² de avance sugiere el monto: m² hechos × costo por m² − lo ya pagado a cuenta.
+function sugerirAnticipo(soloPct){
+  const d = document.querySelector('#pCol .form').dataset, v = $('acM2').value;
+  if (v === '') { $('acPct').textContent = ''; return; }
+  const m2 = Number(v), tot = Number(d.m2), sug = Math.max(0, Math.round((m2 * Number(d.costo) - Number(d.pagado)) * 100) / 100);
+  $('acPct').textContent = (tot > 0 ? Math.round(m2 / tot * 100) + '% de la obra · ' : '') + 'corresponde ' + pesos(Math.round(m2 * Number(d.costo) * 100) / 100) + (Number(d.pagado) ? ', ya pagado ' + pesos(Number(d.pagado)) : '');
+  if (!soloPct) $('acMonto').value = sug || '';
 }
 async function pagarAnticipoCol(){
-  const d = document.querySelector('#pCol .form').dataset, m = n$('acMonto');
-  if (!(m > 0)) return error(new Error('Poné el monto a pagar.'));
+  const d = document.querySelector('#pCol .form').dataset, m = n$('acMonto') || 0, m2 = $('acM2').value;
+  if (!(m > 0) && m2 === '') return error(new Error('Poné los m² de avance o el monto a pagar.'));
   $('acBtn').disabled = true;
-  try{ await api('POST', '/colocadores/anticipos', Object.assign({colocadorId: d.col, obraId: d.obra, tareaId: d.tarea, monto: m, fecha: $('acFecha').value, nota: $('acNota').value}, cuentaElegida('acCuenta'))); $('pCol').classList.add('hidden'); exito('Pago a cuenta registrado.'); await cargarCol(); }
+  try{ await api('POST', '/colocadores/anticipos', Object.assign({colocadorId: d.col, obraId: d.obra, tareaId: d.tarea, monto: m, m2Avance: m2, fecha: $('acFecha').value, nota: $('acNota').value}, m > 0 ? cuentaElegida('acCuenta') : {})); $('pCol').classList.add('hidden'); exito(m > 0 ? 'Avance y pago a cuenta registrados.' : 'Avance registrado.'); await cargarCol(); }
   catch(e){ error(e); $('acBtn').disabled = false; }
 }
 async function anularAnticipoCol(id){

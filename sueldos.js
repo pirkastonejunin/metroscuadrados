@@ -1015,7 +1015,7 @@ async function armarColocadores(db, req, periodo) {
   asignadas.forEach(f => {
     const k = String(f.t.colocadorId), m2 = Number(f.t.m2Presupuestados || 0), costo = Number(f.t.costoPorM2Aplicado || 0);
     if (!enCursoDe.has(k)) enCursoDe.set(k, []);
-    enCursoDe.get(k).push({ obraId: String(f._id), tareaId: String(f.t._id), anticipado: antDeTarea.get(String(f.t._id)) || 0, obra: ('#' + (f.numero || '') + ' ' + (f.cliente || '')).trim(), tipoTrabajo: f.t.tipoTrabajo || '', m2, costoPorM2: costo, monto: f.t.sinCostoM2 ? null : r2(m2 * costo), estado: f.t.estado || 'asignada', fechaInicio: f.t.fechaInicio || null, fechaFinEstimada: f.t.fechaFinEstimada || null });
+    enCursoDe.get(k).push({ obraId: String(f._id), tareaId: String(f.t._id), m2Avance: f.t.m2Avance === undefined ? null : f.t.m2Avance, fechaAvance: f.t.fechaAvance || null, avances: f.t.avances || [], anticipado: antDeTarea.get(String(f.t._id)) || 0, obra: ('#' + (f.numero || '') + ' ' + (f.cliente || '')).trim(), tipoTrabajo: f.t.tipoTrabajo || '', m2, costoPorM2: costo, monto: f.t.sinCostoM2 ? null : r2(m2 * costo), estado: f.t.estado || 'asignada', fechaInicio: f.t.fechaInicio || null, fechaFinEstimada: f.t.fechaFinEstimada || null });
   });
   const cols = colIds.length ? await db.collection('obras_colocadores').find({ _id: { $in: colIds.map(toObjectId) } }).project({ nombre: 1 }).toArray() : [];
   const nombre = Object.fromEntries(cols.map(c => [String(c._id), c.nombre]));
@@ -1176,7 +1176,11 @@ router.post('/colocadores/anticipos', authSueldosDoc, async (req, res) => {
     const b = req.body || {};
     const colId = toObjectId(b.colocadorId), obraId = toObjectId(b.obraId), tareaId = toObjectId(b.tareaId);
     if (!colId || !obraId || !tareaId) throw err(400, 'Datos inválidos.');
-    const m = monto(b.monto, 'El monto'); if (!(m > 0)) throw err(400, 'El monto tiene que ser mayor a 0.');
+    // Avance de obra (m² hechos hasta hoy): opcional. Se puede registrar solo el avance (monto 0) o avance + pago a cuenta.
+    const m2Avance = b.m2Avance === '' || b.m2Avance === undefined || b.m2Avance === null ? null : Number(b.m2Avance);
+    if (m2Avance !== null && !(m2Avance >= 0)) throw err(400, 'Los m² de avance no son válidos.');
+    const m = b.monto === '' || b.monto === undefined || b.monto === null ? 0 : monto(b.monto, 'El monto');
+    if (!(m > 0) && m2Avance === null) throw err(400, 'Poné el monto a pagar o los m² de avance.');
     const fecha = fechaDe(b.fecha), nota = texto(b.nota);
     const out = await conReintento(() => enTransaccion(async (db) => {
       const obra = await db.collection('obras').findOne({ _id: obraId });
@@ -1187,8 +1191,15 @@ router.post('/colocadores/anticipos', authSueldosDoc, async (req, res) => {
       if (yaLiq) throw err(400, 'Esa tarea ya está liquidada: pagá desde su liquidación.');
       const c = await db.collection('obras_colocadores').findOne({ _id: colId }, { projection: { nombre: 1 } });
       const etiqueta = ('#' + (obra.numero || '') + ' ' + ((obra.cliente && obra.cliente.nombre) || '')).trim();
+      if (m2Avance !== null) {
+        const tot = Number(t.m2Presupuestados || 0);
+        if (tot > 0 && m2Avance > tot + 0.005) throw err(400, 'El avance (' + m2Avance + ' m²) supera los m² de la tarea (' + tot + ').');
+        const av = { fecha, m2: m2Avance, nota, usuarioNombre: (req.usuario && req.usuario.nombre) || '', monto: m };
+        await db.collection('obras').updateOne({ _id: obraId, 'tareas._id': tareaId }, { $set: { 'tareas.$.m2Avance': m2Avance, 'tareas.$.fechaAvance': fecha, updatedAt: new Date() }, $push: { 'tareas.$.avances': av } });
+      }
+      if (!(m > 0)) return { ok: true, soloAvance: true, m2Avance };
       const mov = await egresoDeCuenta(db, req, { cuentaTipo: b.cuentaTipo, cuentaId: b.cuentaId, monto: m, motivo: 'Pago a cuenta colocación ' + ((c && c.nombre) || '') + ' · ' + etiqueta, observaciones: nota, origen: 'sueldo_colocador', fecha });
-      const doc = { colocadorId: colId, colocadorNombre: (c && c.nombre) || '', obraId, tareaId, obra: etiqueta, tipoTrabajo: t.tipoTrabajo || '', monto: m, fecha, cuentaTipo: b.cuentaTipo, cuentaId: toObjectId(b.cuentaId), movimientoId: (mov && mov._id) || null, nota, usuarioNombre: (req.usuario && req.usuario.nombre) || '', orgId: req.orgId, descontadoEn: null, anulado: false, createdAt: new Date(), updatedAt: new Date() };
+      const doc = { colocadorId: colId, colocadorNombre: (c && c.nombre) || '', obraId, tareaId, obra: etiqueta, tipoTrabajo: t.tipoTrabajo || '', monto: m, m2Avance, fecha, cuentaTipo: b.cuentaTipo, cuentaId: toObjectId(b.cuentaId), movimientoId: (mov && mov._id) || null, nota, usuarioNombre: (req.usuario && req.usuario.nombre) || '', orgId: req.orgId, descontadoEn: null, anulado: false, createdAt: new Date(), updatedAt: new Date() };
       const r = await db.collection('sueldos_anticipos_colocador').insertOne(doc);
       return Object.assign(doc, { _id: r.insertedId });
     }));
