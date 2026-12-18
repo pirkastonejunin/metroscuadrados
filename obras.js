@@ -317,8 +317,10 @@ router.get('/colocadores', authAdmin, async (req, res) => {
     const lista = await conReintento(async () => {
       const db = await getDb();
       await backfillOrgId(db, 'obras_colocadores');
-      // Un colocador puede trabajar en más de una sucursal (orgIdsCompartidas): se ve y se asigna a obras también en las otras.
-      return db.collection('obras_colocadores').find(req.orgId ? { $or: [{ orgId: req.orgId }, { orgIdsCompartidas: req.orgId }] } : {}).sort({ nombre: 1 }).toArray();
+      // Los colocadores son una base compartida entre todas las sucursales (como clientes y proveedores):
+      // un colocador cargado en cualquier sucursal se ve y se asigna a obras de cualquiera. Su orgId
+      // queda solo como sucursal "propia" (para sueldos, si no tiene sucursalSueldoId).
+      return db.collection('obras_colocadores').find({}).sort({ nombre: 1 }).toArray();
     });
     res.json(lista);
   } catch (err) { res.status(500).json({ error: err.message }); }

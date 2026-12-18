@@ -969,7 +969,7 @@ function abrirFormColocador(c){
         <div class="campo-edit"><label>Teléfono</label><input id="colTelefono" value="${c?escapeHtml(c.telefono||''):''}"></div>
         <div class="campo-edit"><label>PIN (para que ingrese desde el celular)</label><input id="colPin" value="${c?escapeHtml(c.pin||''):''}"></div>
         <div class="campo-edit"><label>Estado</label><select id="colActivo"><option value="true" ${!c||c.activo!==false?'selected':''}>Activo</option><option value="false" ${c&&c.activo===false?'selected':''}>Inactivo</option></select></div>
-        ${c ? checksSucursalesColocador(c) : ''}
+        <!-- colocadores: base compartida entre sucursales, no hace falta marcar en cuáles trabaja -->
         <div class="campo-edit">
           <label>Calendario Google</label>
           ${c ? celdaCalendarioColocador(c) : '<div class="muted">Guardá el colocador primero — después de creado vas a poder darle de alta su calendario desde "Editar".</div>'}

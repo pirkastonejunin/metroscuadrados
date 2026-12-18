@@ -579,7 +579,7 @@ async function abrirObra(id, tab){
         <div><label>Colocador asignado</label>
           <select onchange="asignarColocadorObra('${o._id}',this.value)">
             <option value="">Sin asignar</option>
-            ${COLOCADORES.map(c=>`<option value="${c._id}" ${colocadorComunId===c._id?'selected':''}>${escapeHtml(c.nombre)}</option>`).join('')}
+            ${COLOCADORES.filter(c=>c.activo!==false||c._id===colocadorComunId).map(c=>`<option value="${c._id}" ${colocadorComunId===c._id?'selected':''}>${escapeHtml(c.nombre)}</option>`).join('')}
           </select>
         </div>
         <div><label>Estado general</label>
