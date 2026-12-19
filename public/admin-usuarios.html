@@ -556,6 +556,16 @@ function camposDatosNegocioOrg(o){
       <label>Condición de venta (opcional, se imprime al pie del comprobante)</label>
       <textarea id="orgCondicionVenta" rows="3" placeholder="ej: Pedidos con seña: una vez notificada la llegada de la mercadería, el cliente dispone de 7 días corridos para cancelar el saldo.">${escapeHtml(o.condicionVenta||'')}</textarea>
     </div>
+    <h3 style="margin-top:14px">Reseñas de Google</h3>
+    <div class="campo-edit">
+      <label>Link para que te califiquen en Google</label>
+      <input id="orgLinkResena" placeholder="https://g.page/r/..." value="${escapeHtml(o.linkResenaGoogle||'')}">
+      <p class="muted" style="font-size:12px;margin:4px 0 0">Se saca del Perfil de Empresa en Google: buscá el negocio en Google → "Pedir reseñas" (o "Solicitar reseñas") → copiar el link. Cada sucursal usa el suyo.</p>
+    </div>
+    <div class="campo-edit">
+      <label>Mensaje de WhatsApp (opcional)</label>
+      <textarea id="orgMensajeResena" rows="3" placeholder="Si lo dejás vacío se usa uno estándar. Podés usar {nombre} y {link}.">${escapeHtml(o.mensajeResena||'')}</textarea>
+    </div>
   `;
 }
 function leerLogoOrganizacion(input){
@@ -576,7 +586,9 @@ function leerDatosNegocioOrg(){
     logoBase64: document.getElementById('orgLogoBase64').value || null,
     inicioActividad: document.getElementById('orgInicioActividad').value.trim(),
     ingresosBrutos: document.getElementById('orgIngresosBrutos').value.trim(),
-    condicionVenta: document.getElementById('orgCondicionVenta').value.trim()
+    condicionVenta: document.getElementById('orgCondicionVenta').value.trim(),
+    linkResenaGoogle: document.getElementById('orgLinkResena').value.trim(),
+    mensajeResena: document.getElementById('orgMensajeResena').value.trim()
   };
 }
 function abrirNuevaOrganizacion(){

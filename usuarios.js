@@ -670,6 +670,16 @@ function normalizarDatosNegocio(body, set) {
   if (body.inicioActividad !== undefined) set.inicioActividad = normalizarTexto(body.inicioActividad);
   if (body.ingresosBrutos !== undefined) set.ingresosBrutos = normalizarTexto(body.ingresosBrutos);
   if (body.condicionVenta !== undefined) set.condicionVenta = normalizarTexto(body.condicionVenta);
+  // Link para que los clientes califiquen el negocio en Google (19/12/2026,
+  // pedido de Mato: botón para mandarlo por WhatsApp). Va por organización
+  // porque Pirka y Piedra Negra tienen perfiles de Google distintos.
+  // `mensajeResena` es opcional: texto propio con {nombre} y {link}.
+  if (body.linkResenaGoogle !== undefined) {
+    const v = normalizarTexto(body.linkResenaGoogle);
+    if (v && !/^https?:\/\/\S+$/i.test(v)) throw err(400, 'El link de reseñas de Google tiene que empezar con https://');
+    set.linkResenaGoogle = v;
+  }
+  if (body.mensajeResena !== undefined) set.mensajeResena = String(body.mensajeResena || '').trim().slice(0, 1000);
 }
 
 router.post('/organizaciones', authUsuario, requiereSuperAdmin, async (req, res) => {

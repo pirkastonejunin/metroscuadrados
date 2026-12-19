@@ -12,6 +12,7 @@
 <script src="/btn-iconos.js"></script>
 <script src="/menu-acciones.js"></script>
 <script src="/mp-cobro.js"></script>
+<script src="/resena-google.js"></script>
 <script src="/impuestos-ui.js"></script>
 <style>
   :root{
@@ -586,6 +587,12 @@ const COLUMNAS_VENTAS_KEY = 'pn_ventas_columnas_v1';
 function columnasVentasVisibles(){
   try { const g = JSON.parse(localStorage.getItem(COLUMNAS_VENTAS_KEY) || 'null'); if (Array.isArray(g)) return g; } catch(e) {}
   return COLUMNAS_VENTAS.filter(c => c.defecto).map(c => c.key);
+}
+// Pedir reseña de Google por WhatsApp (19/12/2026): usa el link de la sucursal de la venta.
+function pedirResenaVenta(id){
+  const v = ventasCache.find(x => x._id === id); if (!v) return;
+  const c = clientesCache.find(x => String(x._id) === String(v.clienteId)) || { nombre: v.clienteNombre };
+  ResenaGoogle.enviar({ cliente: c, orgId: v.orgId });
 }
 function telefonoDeVenta(v, campo){
   const c = clientesCache.find(x => String(x._id) === String(v.clienteId));
@@ -2013,6 +2020,7 @@ function verDetalle(id){
           <span class="muted" style="font-size:12px">Comprobante:</span>
           ${botonesImprimible(BASE+'/'+v._id+'/comprobante')}
           ${(v.tipoComprobante === 'fiscal' || v.tipoComprobante === 'comprobante_x') ? `<button class="btn small secondary" onclick="duplicarVenta('${v._id}')">Duplicar</button>` : ''}
+          ${(v.estado !== 'anulada' && (v.tipoComprobante === 'fiscal' || v.tipoComprobante === 'comprobante_x')) ? `<button class="btn small secondary" onclick="pedirResenaVenta('${v._id}')" title="Abre WhatsApp con el link para que el cliente califique la sucursal en Google">⭐ Pedir reseña en Google</button>` : ''}
           ${(v.estado !== 'anulada' && (v.tipoComprobante === 'fiscal' || v.tipoComprobante === 'comprobante_x')) ? `<button class="btn small secondary" onclick="generarNotaCreditoDesdeVenta('${v._id}')">Generar Nota de Crédito</button>` : ''}
           ${(v.estado !== 'anulada' && v.tipoComprobante === 'comprobante_x' && !v.esFiscal && !v.importado) ? `<button class="btn small" id="btnConvertirFiscal" onclick="convertirAFiscal('${v._id}')">Convertir a fiscal</button>` : ''}
           ${(v.estado !== 'anulada' && v.tipoComprobante === 'nota_debito' && !v.esFiscal && !v.cae && (v.letra || 'X') === 'X' && !v.importado) ? `<button class="btn small" id="btnConvertirFiscal" onclick="convertirNDAFiscal('${v._id}')">Convertir a fiscal</button>` : ''}

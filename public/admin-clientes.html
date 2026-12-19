@@ -11,6 +11,7 @@
 <script src="/btn-iconos.js"></script>
 <script src="/menu-acciones.js"></script>
 <script src="/mp-cobro.js"></script>
+<script src="/resena-google.js"></script>
 <style>
   :root{
     --bg:#f3f4f6; --card:#ffffff; --text:#171a1f; --muted:#6b7280;
@@ -1155,6 +1156,7 @@ async function cargarCuentaCorrienteTab(id){
             <a href="javascript:void(0)" class="cc-acc-item" onclick="accionCC(\'vender\')">🛒 Vender</a>
             <a href="javascript:void(0)" class="cc-acc-item" onclick="accionCC(\'imprimir\')">🖨 Ver / imprimir resumen</a>
             <a href="javascript:void(0)" class="cc-acc-item" onclick="accionCC(\'whatsapp\')">💬 Enviar resumen por WhatsApp</a>
+            <a href="javascript:void(0)" class="cc-acc-item" onclick="accionCC(\'resena\')">⭐ Pedir reseña en Google</a>
             <a href="javascript:void(0)" class="cc-acc-item" onclick="accionCC(\'mail\')">✉ Enviar resumen por mail</a>
             <a href="javascript:void(0)" class="cc-acc-item" onclick="accionCC(\'excel\')">⬇ Descargar resumen (Excel/CSV)</a>
           </div>
@@ -1597,6 +1599,7 @@ function accionCC(que){
   if (que === 'cobrar') { abrirCobroCuentaCC(c.id, c.saldo, [c.cliente.apellidoRazonSocial, c.cliente.nombre].filter(Boolean).join(', ')); return; }
   if (que === 'ajustar') { abrirAjusteSaldoCC(); return; }
   if (que === 'vender') { location.href = '/admin-ventas.html?vender=' + encodeURIComponent(c.id); return; }
+  if (que === 'resena') { ResenaGoogle.enviar({ cliente: c.cliente }); return; }
   if (que === 'whatsapp') {
     const tel = telefonoWhatsApp(c.cliente);
     if (!tel && !confirm('El cliente no tiene teléfono cargado. ¿Abrir WhatsApp igual para elegir el contacto a mano?')) return;
