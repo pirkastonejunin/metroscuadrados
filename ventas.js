@@ -2362,11 +2362,18 @@ router.post('/:id/anular', authAdmin, async (req, res) => {
             concepto: `Anulación Nota de Crédito Nº ${venta.numero}`, origen: 'venta', ventaId: venta._id, observaciones: motivo
           });
         }
-      } else if (venta.saldoPendiente > 0) {
-        await registrarMovimientoCuentaCorriente(db, req, {
-          clienteId: venta.clienteId, clienteNombre: venta.clienteNombre, tipo: 'credito', monto: venta.saldoPendiente, moneda: venta.moneda || 'ARS',
-          concepto: `Anulación venta Nº ${venta.numero}`, origen: 'venta', ventaId: venta._id, observaciones: motivo
-        });
+      } else {
+        // (19/12/2026, pedido de Matias: "me anuló la cobranza que estaba asociada, no debería") Antes se acreditaba solo el saldo
+        // pendiente: si la venta ya estaba cobrada, el débito quedaba vivo y el cobro se "consumía" contra una venta anulada, así que
+        // el cliente perdía lo que pagó. Ahora se cancela la deuda completa de la venta (pendiente + cobrado): los cobros siguen
+        // vigentes y quedan como saldo a favor del cliente (se pueden imputar a otra venta o devolver anulando la cobranza).
+        const montoCredito = r2n((venta.saldoPendiente || 0) + (venta.totalCobrado || 0));
+        if (montoCredito > 0.005) {
+          await registrarMovimientoCuentaCorriente(db, req, {
+            clienteId: venta.clienteId, clienteNombre: venta.clienteNombre, tipo: 'credito', monto: montoCredito, moneda: venta.moneda || 'ARS',
+            concepto: `Anulación venta Nº ${venta.numero}`, origen: 'venta', ventaId: venta._id, observaciones: motivo
+          });
+        }
       }
 
       const ahora = new Date();
@@ -2437,11 +2444,13 @@ router.post('/:id/restaurar', authAdmin, async (req, res) => {
       }
 
       // --- Cuenta corriente: se anula el movimiento de la anulación y se vuelve a cargar la deuda (mismo patrón que anular una cobranza).
-      const movAnul = await db.collection('cuenta_corriente_movimientos').findOne(
-        { ventaId: venta._id, origen: 'venta', tipo: 'credito', concepto: /^Anulación (venta|Nota)/, anulado: { $ne: true } }, { sort: { createdAt: -1 } });
+      // (19/12/2026) Puede haber más de un crédito de anulación (el de la anulación + una corrección "devuelve lo cobrado"): se deshacen todos.
+      const movsAnul = await db.collection('cuenta_corriente_movimientos').find(
+        { ventaId: venta._id, origen: 'venta', tipo: 'credito', concepto: /^Anulación (venta|Nota)/, anulado: { $ne: true } }).sort({ createdAt: -1 }).toArray();
+      const movAnul = movsAnul[0] ? Object.assign({}, movsAnul[0], { monto: r2n(movsAnul.reduce((t, x) => t + (x.monto || 0), 0)) }) : null;
       let avisos = [];
       if (movAnul) {
-        await db.collection('cuenta_corriente_movimientos').updateOne({ _id: movAnul._id }, { $set: { anulado: true, anuladoEn: ahora, anuladoPor: usuarioNombre, anuladoMotivo: 'Restauración de la venta' } });
+        await db.collection('cuenta_corriente_movimientos').updateMany({ _id: { $in: movsAnul.map(x => x._id) } }, { $set: { anulado: true, anuladoEn: ahora, anuladoPor: usuarioNombre, anuladoMotivo: 'Restauración de la venta' } });
         await registrarMovimientoCuentaCorriente(db, reqOrg, {
           clienteId: venta.clienteId, clienteNombre: venta.clienteNombre, tipo: 'debito', monto: movAnul.monto, moneda: movAnul.moneda || venta.moneda || 'ARS',
           concepto: `Restauración ${venta.tipoComprobante === 'nota_debito' ? 'Nota de Débito' : 'venta'} Nº ${venta.numero}`, origen: 'venta', ventaId: venta._id, observaciones: motivo,
@@ -2460,6 +2469,34 @@ router.post('/:id/restaurar', authAdmin, async (req, res) => {
       });
       const nueva = await db.collection('ventas').findOne({ _id: id });
       return Object.assign({}, nueva, { avisos });
+    }));
+    res.json(resultado);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Corregir una venta anulada ANTES del 19/12/2026 que ya estaba cobrada: la anulación vieja acreditó solo el saldo pendiente, así que
+// en la cuenta corriente el débito de la venta seguía vivo y se "comía" el cobro. Acá se acredita lo que falta para que la venta
+// anulada no deje deuda: lo cobrado vuelve a quedar a favor del cliente. Se calcula sobre los movimientos de la venta (débito y
+// anulaciones; los cobros no cuentan), así que repetirlo no duplica nada.
+router.post('/:id/corregir-anulacion', authAdmin, async (req, res) => {
+  try {
+    const id = toObjectId(req.params.id);
+    if (!id) throw err(400, 'id inválido');
+    const resultado = await conReintento(() => enTransaccion(async (db) => {
+      const venta = await db.collection('ventas').findOne(Object.assign({ _id: id }, filtroOrg(req)));
+      if (!venta) throw err(404, 'Venta no encontrada');
+      if (venta.estado !== 'anulada') throw err(400, 'Esta venta no está anulada.');
+      if (venta.importado) throw err(400, 'Es una venta histórica importada de Dux.');
+      if (venta.tipoComprobante === 'nota_credito') throw err(400, 'Las notas de crédito anuladas no se corrigen desde acá.');
+      const movs = await db.collection('cuenta_corriente_movimientos').find({ ventaId: venta._id, origen: 'venta' }).toArray();
+      const neto = r2n(movs.reduce((t, m) => t + (m.tipo === 'debito' ? (m.monto || 0) : -(m.monto || 0)), 0));
+      if (neto <= 0.005) throw err(400, 'Esta venta anulada ya no deja deuda en la cuenta corriente.');
+      const reqOrg = Object.assign({}, req, { orgId: venta.orgId || req.orgId });
+      await registrarMovimientoCuentaCorriente(db, reqOrg, {
+        clienteId: venta.clienteId, clienteNombre: venta.clienteNombre, tipo: 'credito', monto: neto, moneda: venta.moneda || 'ARS',
+        concepto: `Anulación venta Nº ${venta.numero} (corrección: lo cobrado queda a favor)`, origen: 'venta', ventaId: venta._id
+      });
+      return { ok: true, monto: neto };
     }));
     res.json(resultado);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }

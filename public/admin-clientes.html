@@ -1070,6 +1070,14 @@ async function desimputarCC(clienteId, movId, idx){
     cargarCuentaCorrienteTab(clienteId);
   } catch(e){ alert(e.message); }
 }
+async function corregirAnulacionCC(ventaId, numero, monto, clienteId){
+  if (!confirm('La venta Nº ' + numero + ' está anulada pero sigue sumando ' + money(monto) + ' de deuda. Se acredita ese importe para que la venta anulada no deje deuda y lo cobrado quede a favor del cliente. ¿Continuar?')) return;
+  try {
+    const r = await fetch('/api/ventas/' + ventaId + '/corregir-anulacion', {method:'POST', headers: headersAuthJson(), body: '{}'});
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    cargarCuentaCorrienteTab(clienteId);
+  } catch(e){ alert(e.message); }
+}
 async function cargarCuentaCorrienteTab(id){
   const cont0 = document.getElementById('ccContenido');
   if (cont0) cont0.innerHTML = 'Cargando...';
@@ -1179,7 +1187,7 @@ async function cargarCuentaCorrienteTab(id){
               <td>${venta
                 ? `<a href="javascript:void(0)" onclick="imprimirDocumento('/api/ventas/${m.ventaId}/comprobante')" style="text-decoration:underline;cursor:pointer" title="Ver el comprobante">${conceptoHtml}</a>`
                 : conceptoHtml}</td>
-              <td style="white-space:nowrap">${venta && venta.comprobante ? `<strong>${escapeHtml(venta.comprobante)}</strong> <span class="pill ${venta.fiscalComprobante ? 'entregada' : 'pendiente'}" style="font-size:11px">${venta.fiscalComprobante ? 'Fiscal' : 'No fiscal'}</span>${venta.estado === 'anulada' ? ' <span class="pill anulada" style="font-size:11px;background:#fde2e2;color:#b42318">Anulada</span>' : ''}` : '<span class="muted">—</span>'}</td>
+              <td style="white-space:nowrap">${venta && venta.comprobante ? `<strong>${escapeHtml(venta.comprobante)}</strong> <span class="pill ${venta.fiscalComprobante ? 'entregada' : 'pendiente'}" style="font-size:11px">${venta.fiscalComprobante ? 'Fiscal' : 'No fiscal'}</span>${venta.estado === 'anulada' && m.origen === 'venta' ? ' <span class="pill anulada" style="font-size:11px;background:#fde2e2;color:#b42318">Anulada</span>' : ''}` : '<span class="muted">—</span>'}</td>
               <td class="muted">${ORIGEN_CC_LABEL[m.origen] || escapeHtml(m.origen || '—')}${m.importado ? ' <span style="font-size:11px" title="Histórico importado de Dux">Dux</span>' : ''}</td>
               <td>${m.tipo === 'debito' ? money(m.monto) : ''}</td>
               <td>${m.tipo === 'credito' ? money(m.monto) : ''}</td>
@@ -1190,6 +1198,7 @@ async function cargarCuentaCorrienteTab(id){
                 ${(esCobroCta && sinImp > 0.005) ? ` <button data-iconizado="1" class="btn small secondary" onclick="abrirImputarCC('${id}','${m._id}')" title="Relacionar este cobro con una o más facturas">Imputar a facturas</button>` : ''}
                 ${cobrable ? ` <button class="btn small" onclick="abrirCobroVentaDesdeCC('${m.ventaId}', ${venta.numero}, ${venta.saldoPendiente}, '${venta.moneda || 'ARS'}', '${id}')">Cobrar</button>` : ''}
                 ${(venta && m.tipo === 'debito' && venta.estado !== 'anulada' && venta.tipoComprobante !== 'nota_debito' && !/^nota_credito/.test(venta.tipoComprobante || '')) ? ` <button class="btn small secondary" onclick="window.open('/admin-ventas.html?nc=${m.ventaId}', '_blank')" title="Generar una Nota de Crédito de este comprobante${m.importado ? ' (venta migrada de Dux)' : ''}">Nota de crédito</button>` : ''}
+                ${esAnulada(m) && m.tipo === 'debito' && !/^nota_credito/.test(venta.tipoComprobante || '') && (netoAnul[String(m.ventaId)] || 0) > 0.005 ? ` <button class="btn small" onclick="corregirAnulacionCC('${m.ventaId}', ${venta.numero}, ${netoAnul[String(m.ventaId)]}, '${id}')" title="La venta está anulada pero sigue sumando deuda: se acredita para que lo cobrado quede a favor del cliente">Corregir anulación</button>` : ''}
                 ${venta && !m.importado && m.tipo === 'debito' && venta.estado !== 'anulada' ? ` <button class="btn small danger" onclick="anularVentaDesdeCC('${m.ventaId}', ${venta.numero}, ${venta.stockDescontado ? 'true' : 'false'}, '${id}')">Anular</button>` : ''}
               </td>
             </tr>
