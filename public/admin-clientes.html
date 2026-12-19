@@ -1107,7 +1107,18 @@ async function cargarCuentaCorrienteTab(id){
       if (i > 0) { const ant = hist[i - 1]; sh -= ant.tipo === 'debito' ? ant.monto : -ant.monto; }
       saldoDe.set(m, sh);
     });
-    const filas = data.movimientos.map(m => ({ m, saldo: saldoDe.get(m) }));
+    const filasTodas = data.movimientos.map(m => ({ m, saldo: saldoDe.get(m) }));
+    // Ventas anuladas (19/12/2026, pedido de Matias: "esta venta se encuentra anulada, sin embargo en la cuenta corriente la sigo viendo
+    // como activa"). Anular deja dos movimientos que se cancelan (el débito de la venta y el crédito "Anulación venta Nº ..."): si suman
+    // cero se ocultan los dos (no cambian el saldo de ninguna otra fila). Si no se cancelan (ej. tenía un cobro parcial) se siguen
+    // mostrando, marcados como anulada. Un tilde permite verlos igual.
+    const vpi0 = data.ventasPorId || {};
+    const esAnulada = m => m.ventaId && !m.importado && m.origen === 'venta' && vpi0[String(m.ventaId)] && vpi0[String(m.ventaId)].estado === 'anulada';
+    const netoAnul = {};
+    data.movimientos.forEach(m => { if (esAnulada(m)) { const k = String(m.ventaId); netoAnul[k] = (netoAnul[k] || 0) + (m.tipo === 'debito' ? m.monto : -m.monto); } });
+    const ocultable = m => esAnulada(m) && Math.abs(netoAnul[String(m.ventaId)] || 0) < 0.01;
+    const cantAnuladas = Object.keys(netoAnul).filter(k => Math.abs(netoAnul[k]) < 0.01).length;
+    const filas = window._ccVerAnuladas ? filasTodas : filasTodas.filter(({m}) => !ocultable(m));
     let saldoAnterior = null;
     if (data.completo && hist.length){
       const ult = hist[hist.length - 1];
@@ -1141,6 +1152,7 @@ async function cargarCuentaCorrienteTab(id){
           </div>
         </div>
       </div>
+      ${cantAnuladas ? `<p class="muted" style="margin:6px 0;font-size:13px"><label style="cursor:pointer"><input type="checkbox" ${window._ccVerAnuladas ? 'checked' : ''} onchange="window._ccVerAnuladas=this.checked;cargarCuentaCorrienteTab('${id}')"> Mostrar ${cantAnuladas === 1 ? 'la venta anulada' : 'las ' + cantAnuladas + ' ventas anuladas'} (no suman al saldo)</label></p>` : ''}
       <table>
         <thead><tr><th>Fecha</th><th>Concepto</th><th>Comprobante</th><th>Origen</th><th>Débito</th><th>Crédito</th><th>Saldo</th><th></th></tr></thead>
         <tbody>
@@ -1167,7 +1179,7 @@ async function cargarCuentaCorrienteTab(id){
               <td>${venta
                 ? `<a href="javascript:void(0)" onclick="imprimirDocumento('/api/ventas/${m.ventaId}/comprobante')" style="text-decoration:underline;cursor:pointer" title="Ver el comprobante">${conceptoHtml}</a>`
                 : conceptoHtml}</td>
-              <td style="white-space:nowrap">${venta && venta.comprobante ? `<strong>${escapeHtml(venta.comprobante)}</strong> <span class="pill ${venta.fiscalComprobante ? 'entregada' : 'pendiente'}" style="font-size:11px">${venta.fiscalComprobante ? 'Fiscal' : 'No fiscal'}</span>` : '<span class="muted">—</span>'}</td>
+              <td style="white-space:nowrap">${venta && venta.comprobante ? `<strong>${escapeHtml(venta.comprobante)}</strong> <span class="pill ${venta.fiscalComprobante ? 'entregada' : 'pendiente'}" style="font-size:11px">${venta.fiscalComprobante ? 'Fiscal' : 'No fiscal'}</span>${venta.estado === 'anulada' ? ' <span class="pill anulada" style="font-size:11px;background:#fde2e2;color:#b42318">Anulada</span>' : ''}` : '<span class="muted">—</span>'}</td>
               <td class="muted">${ORIGEN_CC_LABEL[m.origen] || escapeHtml(m.origen || '—')}${m.importado ? ' <span style="font-size:11px" title="Histórico importado de Dux">Dux</span>' : ''}</td>
               <td>${m.tipo === 'debito' ? money(m.monto) : ''}</td>
               <td>${m.tipo === 'credito' ? money(m.monto) : ''}</td>
